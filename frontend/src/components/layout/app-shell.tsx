@@ -71,10 +71,10 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex min-h-dvh w-full min-w-0 overflow-hidden bg-[#10171d] text-[#e7edf2] md:h-dvh md:min-h-0">
+    <div className="flex h-dvh min-h-0 w-full min-w-0 overflow-hidden bg-[#10171d] text-[#e7edf2]">
       <aside
         aria-label="Conversation list"
-        className={`${mobileView === "conversations" ? "flex" : "hidden"} h-dvh w-full min-w-0 flex-col border-r border-[#26323b] bg-[#151d24] md:flex md:w-[360px] md:shrink-0 lg:w-[390px]`}
+        className={`${mobileView === "conversations" ? "flex" : "hidden"} h-dvh min-h-0 w-full min-w-0 flex-col border-r border-[#26323b] bg-[#151d24] md:flex md:w-[360px] md:shrink-0 lg:w-[390px]`}
       >
         <ConversationList
           conversations={conversations}

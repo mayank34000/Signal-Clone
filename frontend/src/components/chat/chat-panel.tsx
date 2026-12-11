@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useSyncExternalStore } from "react";
+import { Fragment, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import { CURRENT_USER_ID } from "@/components/chat/mock-messages";
 import { MessageBubble } from "@/components/chat/message-bubble";
@@ -19,6 +19,7 @@ const groupSenderNames: Record<string, string> = {
 const subscribe = () => () => {};
 const getClientSnapshot = () => true;
 const getServerSnapshot = () => false;
+const NEAR_BOTTOM_THRESHOLD = 100;
 
 type SortedMessage = {
   message: MockMessage;
@@ -141,17 +142,60 @@ export function ChatPanel({
     getClientSnapshot,
     getServerSnapshot,
   );
+  const messageListRef = useRef<HTMLOListElement | null>(null);
+  const previousConversationIdRef = useRef<string | null>(null);
+  const previousMessageCountRef = useRef(0);
+  const isNearBottomRef = useRef(true);
+  const conversationId = conversation?.id ?? null;
+  const conversationMessages = conversationId
+    ? messages.filter((message) => message.conversationId === conversationId)
+    : [];
+  const conversationMessageCount = conversationMessages.length;
+
+  useLayoutEffect(() => {
+    if (!conversationId) {
+      previousConversationIdRef.current = null;
+      previousMessageCountRef.current = 0;
+      return;
+    }
+
+    const isNewConversation =
+      previousConversationIdRef.current !== conversationId;
+    const hasNewMessages =
+      conversationMessageCount > previousMessageCountRef.current;
+
+    previousConversationIdRef.current = conversationId;
+    previousMessageCountRef.current = conversationMessageCount;
+
+    const messageList = messageListRef.current;
+    if (!messageList) return;
+
+    if (isNewConversation) {
+      isNearBottomRef.current = true;
+      messageList.scrollTop = messageList.scrollHeight;
+    } else if (hasNewMessages && isNearBottomRef.current) {
+      messageList.scrollTop = messageList.scrollHeight;
+    }
+  }, [conversationId, conversationMessageCount]);
+
+  function handleMessageListScroll() {
+    const messageList = messageListRef.current;
+    if (!messageList) return;
+
+    const distanceFromBottom =
+      messageList.scrollHeight -
+      messageList.scrollTop -
+      messageList.clientHeight;
+    isNearBottomRef.current = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD;
+  }
 
   if (conversation) {
-    const conversationMessages = messages.filter(
-      (message) => message.conversationId === conversation.id,
-    );
     const messageGroups = groupMessagesByDate(conversationMessages, isHydrated);
     const isGroupConversation =
       conversation.id === "family-chat" || conversation.id === "weekend-plans";
 
     return (
-      <section className="flex min-h-[320px] min-w-0 flex-1 flex-col bg-[#10171d]">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#10171d]">
         <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-[#26323b] px-4 md:px-6">
           <button
             type="button"
@@ -184,8 +228,10 @@ export function ChatPanel({
         </header>
 
         <ol
+          ref={messageListRef}
+          onScroll={handleMessageListScroll}
           aria-label={`${conversation.name} messages`}
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-5 sm:px-6"
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6"
         >
           {messageGroups.map((group) => (
             <Fragment key={group.key}>
