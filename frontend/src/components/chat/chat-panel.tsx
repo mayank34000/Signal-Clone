@@ -1,4 +1,14 @@
+import { CURRENT_USER_ID, mockMessages } from "@/components/chat/mock-messages";
+import { MessageBubble } from "@/components/chat/message-bubble";
 import type { MockConversation } from "@/components/conversations/mock-conversations";
+
+const groupSenderNames: Record<string, string> = {
+  [CURRENT_USER_ID]: "You",
+  mum: "Mum",
+  dad: "Dad",
+  alex: "Alex",
+  jordan: "Jordan",
+};
 
 type ChatPanelProps = {
   conversation: MockConversation | null;
@@ -7,6 +17,12 @@ type ChatPanelProps = {
 
 export function ChatPanel({ conversation, onBack }: ChatPanelProps) {
   if (conversation) {
+    const conversationMessages = mockMessages.filter(
+      (message) => message.conversationId === conversation.id,
+    );
+    const isGroupConversation =
+      conversation.id === "family-chat" || conversation.id === "weekend-plans";
+
     return (
       <section className="flex min-h-[320px] min-w-0 flex-1 flex-col bg-[#10171d]">
         <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-[#26323b] px-4 md:px-6">
@@ -40,29 +56,26 @@ export function ChatPanel({ conversation, onBack }: ChatPanelProps) {
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-12 text-center">
-          <div className="max-w-sm">
-            <div
-              aria-hidden="true"
-              className="mx-auto mb-5 flex size-14 items-center justify-center rounded-full border border-[#34434d] bg-[#18222a] text-[#7f9bb2]"
-            >
-              <svg className="size-6" viewBox="0 0 24 24" fill="none">
-                <path
-                  d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.8-3.1A7.5 7.5 0 1 1 20 11.5Z"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-            <h2 className="text-lg font-semibold tracking-tight text-[#e5ebef]">
-              Conversation selected
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-[#98a6b0]">
-              Messaging will be implemented in a later milestone.
-            </p>
-          </div>
-        </div>
+        <ol
+          aria-label={`${conversation.name} messages`}
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-5 sm:px-6"
+        >
+          {conversationMessages.map((message) => {
+            const isSent = message.senderId === CURRENT_USER_ID;
+            const senderName = isGroupConversation
+              ? (groupSenderNames[message.senderId] ?? "Participant")
+              : undefined;
+
+            return (
+              <MessageBubble
+                key={message.id}
+                message={message}
+                isSent={isSent}
+                senderName={senderName}
+              />
+            );
+          })}
+        </ol>
       </section>
     );
   }

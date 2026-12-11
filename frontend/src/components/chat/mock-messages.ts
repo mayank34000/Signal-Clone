@@ -1,0 +1,118 @@
+import type { MockMessage } from "@/components/chat/types";
+
+export const CURRENT_USER_ID = "current-user";
+
+export const mockMessages: MockMessage[] = [
+  {
+    id: "ava-morgan-1",
+    conversationId: "ava-morgan",
+    senderId: CURRENT_USER_ID,
+    content: "Morning! Are we still meeting today?",
+    createdAt: "2026-12-12T09:32:00Z",
+  },
+  {
+    id: "ava-morgan-2",
+    conversationId: "ava-morgan",
+    senderId: "ava-morgan",
+    content: "Yes! The café near the park?",
+    createdAt: "2026-12-12T09:36:00Z",
+  },
+  {
+    id: "ava-morgan-3",
+    conversationId: "ava-morgan",
+    senderId: CURRENT_USER_ID,
+    content: "That sounds good. See you there!",
+    createdAt: "2026-12-12T09:39:00Z",
+  },
+  {
+    id: "ava-morgan-4",
+    conversationId: "ava-morgan",
+    senderId: "ava-morgan",
+    content: "Are we still on for coffee?",
+    createdAt: "2026-12-12T09:41:00Z",
+  },
+  {
+    id: "family-chat-1",
+    conversationId: "family-chat",
+    senderId: CURRENT_USER_ID,
+    content: "How did the weekend photos turn out?",
+    createdAt: "2026-12-11T18:18:00Z",
+  },
+  {
+    id: "family-chat-2",
+    conversationId: "family-chat",
+    senderId: "mum",
+    content: "They came out great!",
+    createdAt: "2026-12-11T18:21:00Z",
+  },
+  {
+    id: "family-chat-3",
+    conversationId: "family-chat",
+    senderId: CURRENT_USER_ID,
+    content: "I’d love to see them.",
+    createdAt: "2026-12-11T18:23:00Z",
+  },
+  {
+    id: "family-chat-4",
+    conversationId: "family-chat",
+    senderId: "mum",
+    content: "Sent the photos!",
+    createdAt: "2026-12-11T18:24:00Z",
+  },
+  {
+    id: "sam-rivera-1",
+    conversationId: "sam-rivera",
+    senderId: "sam-rivera",
+    content: "I recorded a quick voice note about the project.",
+    createdAt: "2026-12-07T14:02:00Z",
+  },
+  {
+    id: "sam-rivera-2",
+    conversationId: "sam-rivera",
+    senderId: CURRENT_USER_ID,
+    content: "Thanks, I’ll listen to it after lunch.",
+    createdAt: "2026-12-07T14:06:00Z",
+  },
+  {
+    id: "sam-rivera-3",
+    conversationId: "sam-rivera",
+    senderId: "sam-rivera",
+    content: "I’ll send a voice message with the project update.",
+    createdAt: "2026-12-07T14:08:00Z",
+  },
+  {
+    id: "sam-rivera-4",
+    conversationId: "sam-rivera",
+    senderId: "sam-rivera",
+    content: "Voice message",
+    createdAt: "2026-12-07T14:10:00Z",
+  },
+  {
+    id: "weekend-plans-1",
+    conversationId: "weekend-plans",
+    senderId: "alex",
+    content: "How about a hike on Saturday if the weather holds?",
+    createdAt: "2026-12-06T19:48:00Z",
+  },
+  {
+    id: "weekend-plans-2",
+    conversationId: "weekend-plans",
+    senderId: CURRENT_USER_ID,
+    content: "The lakeside trail works for me.",
+    createdAt: "2026-12-06T19:55:00Z",
+  },
+  {
+    id: "weekend-plans-3",
+    conversationId: "weekend-plans",
+    senderId: "jordan",
+    content: "I’m in! I can bring snacks for everyone.",
+    createdAt: "2026-12-06T20:00:00Z",
+  },
+  {
+    id: "weekend-plans-4",
+    conversationId: "weekend-plans",
+    senderId: CURRENT_USER_ID,
+    content: "Sounds good to me",
+    createdAt: "2026-12-06T20:05:00Z",
+  },
+];
