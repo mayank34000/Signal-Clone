@@ -10,6 +10,11 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from .contact import Contact
+    from .conversation import Conversation
+    from .conversation_member import ConversationMember
+    from .message import Message
+    from .message_receipt import MessageReceipt
+    from .reaction import Reaction
 
 
 class User(Base):
@@ -40,4 +45,29 @@ class User(Base):
         "Contact",
         back_populates="contact_user",
         foreign_keys="Contact.contact_user_id",
+    )
+    created_conversations: Mapped[list[Conversation]] = relationship(
+        "Conversation",
+        back_populates="creator",
+        foreign_keys="Conversation.creator_id",
+    )
+    conversation_memberships: Mapped[list[ConversationMember]] = relationship(
+        "ConversationMember",
+        back_populates="user",
+        foreign_keys="ConversationMember.user_id",
+    )
+    sent_messages: Mapped[list[Message]] = relationship(
+        "Message",
+        back_populates="sender",
+        foreign_keys="Message.sender_id",
+    )
+    message_receipts: Mapped[list[MessageReceipt]] = relationship(
+        "MessageReceipt",
+        back_populates="recipient",
+        foreign_keys="MessageReceipt.recipient_id",
+    )
+    reactions: Mapped[list[Reaction]] = relationship(
+        "Reaction",
+        back_populates="user",
+        foreign_keys="Reaction.user_id",
     )
