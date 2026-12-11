@@ -4,15 +4,19 @@ type MessageBubbleProps = {
   message: MockMessage;
   isSent: boolean;
   senderName?: string;
+  timeLabel: string;
 };
 
 export function MessageBubble({
   message,
   isSent,
   senderName,
+  timeLabel,
 }: MessageBubbleProps) {
+  const hasValidTimestamp = Number.isFinite(Date.parse(message.createdAt));
+
   return (
-    <li className={`flex ${isSent ? "justify-end" : "justify-start"}`}>
+    <li className={`flex flex-col gap-1 ${isSent ? "items-end" : "items-start"}`}>
       <article
         aria-label={
           isSent
@@ -36,6 +40,12 @@ export function MessageBubble({
           {message.content}
         </p>
       </article>
+      <time
+        dateTime={hasValidTimestamp ? message.createdAt : undefined}
+        className="px-1 text-[10px] leading-4 text-[#81909b]"
+      >
+        {timeLabel}
+      </time>
     </li>
   );
 }

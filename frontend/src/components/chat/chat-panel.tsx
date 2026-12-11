@@ -1,5 +1,10 @@
+"use client";
+
+import { Fragment, useSyncExternalStore } from "react";
+
 import { CURRENT_USER_ID, mockMessages } from "@/components/chat/mock-messages";
 import { MessageBubble } from "@/components/chat/message-bubble";
+import type { MockMessage } from "@/components/chat/types";
 import type { MockConversation } from "@/components/conversations/mock-conversations";
 
 const groupSenderNames: Record<string, string> = {
@@ -10,16 +15,130 @@ const groupSenderNames: Record<string, string> = {
   jordan: "Jordan",
 };
 
+const subscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
+type SortedMessage = {
+  message: MockMessage;
+  timestamp: number | null;
+  originalIndex: number;
+};
+
+type MessageGroup = {
+  key: string;
+  label: string;
+  messages: SortedMessage[];
+};
+
+function getUtcDateKey(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function getLocalDateKey(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function formatDateLabel(date: Date, isHydrated: boolean) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    ...(isHydrated ? {} : { timeZone: "UTC" }),
+  }).format(date);
+}
+
+function formatMessageTime(timestamp: number, isHydrated: boolean) {
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    ...(isHydrated ? {} : { timeZone: "UTC" }),
+  }).format(new Date(timestamp));
+}
+
+function groupMessagesByDate(messages: MockMessage[], isHydrated: boolean) {
+  const sortedMessages: SortedMessage[] = messages
+    .map((message, originalIndex) => {
+      const parsedTimestamp = Date.parse(message.createdAt);
+
+      return {
+        message,
+        timestamp: Number.isFinite(parsedTimestamp) ? parsedTimestamp : null,
+        originalIndex,
+      };
+    })
+    .sort((a, b) => {
+      if (a.timestamp === null && b.timestamp === null) {
+        return a.originalIndex - b.originalIndex;
+      }
+      if (a.timestamp === null) return 1;
+      if (b.timestamp === null) return -1;
+
+      return a.timestamp - b.timestamp || a.originalIndex - b.originalIndex;
+    });
+
+  const today = isHydrated ? new Date() : null;
+  const todayKey = today ? getLocalDateKey(today) : null;
+  const yesterday = today ? new Date(today) : null;
+  yesterday?.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = yesterday ? getLocalDateKey(yesterday) : null;
+  const groups: MessageGroup[] = [];
+
+  for (const sortedMessage of sortedMessages) {
+    const date =
+      sortedMessage.timestamp === null
+        ? null
+        : new Date(sortedMessage.timestamp);
+    const dateKey = date
+      ? isHydrated
+        ? getLocalDateKey(date)
+        : getUtcDateKey(date)
+      : "invalid-date";
+    const currentGroup = groups[groups.length - 1];
+
+    if (!currentGroup || currentGroup.key !== dateKey) {
+      let label = "Date unavailable";
+
+      if (date) {
+        if (isHydrated && dateKey === todayKey) {
+          label = "Today";
+        } else if (isHydrated && dateKey === yesterdayKey) {
+          label = "Yesterday";
+        } else {
+          label = formatDateLabel(date, isHydrated);
+        }
+      }
+
+      groups.push({ key: dateKey, label, messages: [sortedMessage] });
+    } else {
+      currentGroup.messages.push(sortedMessage);
+    }
+  }
+
+  return groups;
+}
+
 type ChatPanelProps = {
   conversation: MockConversation | null;
   onBack: () => void;
 };
 
 export function ChatPanel({ conversation, onBack }: ChatPanelProps) {
+  const isHydrated = useSyncExternalStore(
+    subscribe,
+    getClientSnapshot,
+    getServerSnapshot,
+  );
+
   if (conversation) {
     const conversationMessages = mockMessages.filter(
       (message) => message.conversationId === conversation.id,
     );
+    const messageGroups = groupMessagesByDate(conversationMessages, isHydrated);
     const isGroupConversation =
       conversation.id === "family-chat" || conversation.id === "weekend-plans";
 
@@ -60,21 +179,35 @@ export function ChatPanel({ conversation, onBack }: ChatPanelProps) {
           aria-label={`${conversation.name} messages`}
           className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-5 sm:px-6"
         >
-          {conversationMessages.map((message) => {
-            const isSent = message.senderId === CURRENT_USER_ID;
-            const senderName = isGroupConversation
-              ? (groupSenderNames[message.senderId] ?? "Participant")
-              : undefined;
+          {messageGroups.map((group) => (
+            <Fragment key={group.key}>
+              <li className="flex justify-center py-2">
+                <span className="rounded-full border border-[#34424c] bg-[#18222a] px-3 py-1 text-[11px] font-medium text-[#9eabb5]">
+                  {group.label}
+                </span>
+              </li>
+              {group.messages.map(({ message, timestamp }) => {
+                const isSent = message.senderId === CURRENT_USER_ID;
+                const senderName = isGroupConversation
+                  ? (groupSenderNames[message.senderId] ?? "Participant")
+                  : undefined;
 
-            return (
-              <MessageBubble
-                key={message.id}
-                message={message}
-                isSent={isSent}
-                senderName={senderName}
-              />
-            );
-          })}
+                return (
+                  <MessageBubble
+                    key={message.id}
+                    message={message}
+                    isSent={isSent}
+                    senderName={senderName}
+                    timeLabel={
+                      timestamp === null
+                        ? "Time unavailable"
+                        : formatMessageTime(timestamp, isHydrated)
+                    }
+                  />
+                );
+              })}
+            </Fragment>
+          ))}
         </ol>
       </section>
     );
