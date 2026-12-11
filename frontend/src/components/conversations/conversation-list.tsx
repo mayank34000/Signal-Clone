@@ -1,12 +1,13 @@
-import { mockConversations } from "@/components/conversations/mock-conversations";
 import type { MockConversation } from "@/components/conversations/mock-conversations";
 
 type ConversationListProps = {
+  conversations: MockConversation[];
   selectedConversationId: string | null;
   onSelectConversation: (conversation: MockConversation) => void;
 };
 
 export function ConversationList({
+  conversations,
   selectedConversationId,
   onSelectConversation,
 }: ConversationListProps) {
@@ -57,14 +58,14 @@ export function ConversationList({
         <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8e9da8]">
           Recent
         </h2>
-        <span className="text-xs text-[#70808c]">{mockConversations.length}</span>
+        <span className="text-xs text-[#70808c]">{conversations.length}</span>
       </div>
 
       <ul
         className="min-h-0 flex-1 divide-y divide-[#27333c] overflow-y-auto px-2 pb-4"
         aria-label="Recent conversations"
       >
-        {mockConversations.map((conversation) => (
+        {conversations.map((conversation) => (
           <li key={conversation.id}>
             <button
               type="button"

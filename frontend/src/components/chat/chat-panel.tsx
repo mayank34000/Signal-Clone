@@ -2,8 +2,9 @@
 
 import { Fragment, useSyncExternalStore } from "react";
 
-import { CURRENT_USER_ID, mockMessages } from "@/components/chat/mock-messages";
+import { CURRENT_USER_ID } from "@/components/chat/mock-messages";
 import { MessageBubble } from "@/components/chat/message-bubble";
+import { MessageComposer } from "@/components/chat/message-composer";
 import type { MockMessage } from "@/components/chat/types";
 import type { MockConversation } from "@/components/conversations/mock-conversations";
 
@@ -124,10 +125,17 @@ function groupMessagesByDate(messages: MockMessage[], isHydrated: boolean) {
 
 type ChatPanelProps = {
   conversation: MockConversation | null;
+  messages: MockMessage[];
+  onSendMessage: (content: string) => void;
   onBack: () => void;
 };
 
-export function ChatPanel({ conversation, onBack }: ChatPanelProps) {
+export function ChatPanel({
+  conversation,
+  messages,
+  onSendMessage,
+  onBack,
+}: ChatPanelProps) {
   const isHydrated = useSyncExternalStore(
     subscribe,
     getClientSnapshot,
@@ -135,7 +143,7 @@ export function ChatPanel({ conversation, onBack }: ChatPanelProps) {
   );
 
   if (conversation) {
-    const conversationMessages = mockMessages.filter(
+    const conversationMessages = messages.filter(
       (message) => message.conversationId === conversation.id,
     );
     const messageGroups = groupMessagesByDate(conversationMessages, isHydrated);
@@ -209,6 +217,10 @@ export function ChatPanel({ conversation, onBack }: ChatPanelProps) {
             </Fragment>
           ))}
         </ol>
+        <MessageComposer
+          conversationName={conversation.name}
+          onSendMessage={onSendMessage}
+        />
       </section>
     );
   }
