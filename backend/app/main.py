@@ -4,6 +4,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth import router as auth_router
+from app.api.contacts import router as contacts_router
+from app.api.conversations import router as conversations_router
+from app.api.users import router as users_router
 
 
 app = FastAPI(title="Signal Messenger API")
@@ -23,6 +26,9 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(users_router)
+app.include_router(contacts_router)
+app.include_router(conversations_router)
 
 
 @app.get("/health")
