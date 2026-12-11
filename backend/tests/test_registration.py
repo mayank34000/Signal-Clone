@@ -1,19 +1,35 @@
 import importlib
+import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
+import jwt
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.core.security import verify_password
+from app.core.security import (
+    create_access_token,
+    decode_access_token,
+    verify_password,
+)
 
 
 class UserRegistrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temporary_directory = tempfile.TemporaryDirectory()
+        cls.jwt_environment = patch.dict(
+            os.environ,
+            {
+                "JWT_SECRET_KEY": "test-only-secret-key-for-jwt-signing-32bytes",
+                "JWT_ACCESS_TOKEN_EXPIRE_MINUTES": "30",
+            },
+        )
+        cls.jwt_environment.start()
         database = importlib.import_module("app.core.database")
         cls.User = importlib.import_module("app.models").User
 
@@ -50,6 +66,7 @@ class UserRegistrationTests(unittest.TestCase):
         cls.app.dependency_overrides.clear()
         cls.engine.dispose()
         cls.temporary_directory.cleanup()
+        cls.jwt_environment.stop()
 
     def setUp(self):
         with self.SessionLocal() as session:
@@ -62,6 +79,10 @@ class UserRegistrationTests(unittest.TestCase):
             "display_name": "Alice",
             "password": "a secure password",
         }
+
+    def register_valid_user(self):
+        response = self.client.post("/api/auth/register", json=self.valid_payload())
+        self.assertEqual(response.status_code, 201)
 
     def test_registration_returns_created_user_with_safe_fields(self):
         response = self.client.post("/api/auth/register", json=self.valid_payload())
@@ -141,6 +162,88 @@ class UserRegistrationTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ok"})
+
+    def test_login_returns_signed_token_with_user_claims(self):
+        self.register_valid_user()
+        response = self.client.post(
+            "/api/auth/login",
+            json={"username": "alice", "password": "a secure password"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json()), {"access_token", "token_type"})
+        self.assertEqual(response.json()["token_type"], "bearer")
+
+        token = response.json()["access_token"]
+        claims = jwt.decode(
+            token,
+            "test-only-secret-key-for-jwt-signing-32bytes",
+            algorithms=["HS256"],
+        )
+        with self.SessionLocal() as session:
+            user = session.query(self.User).filter_by(username="alice").one()
+
+        self.assertEqual(claims["sub"], str(user.id))
+        self.assertGreater(claims["exp"], datetime.now(timezone.utc).timestamp())
+
+    def test_login_with_invalid_password_returns_generic_unauthorized(self):
+        self.register_valid_user()
+        response = self.client.post(
+            "/api/auth/login",
+            json={"username": "alice", "password": "wrong password"},
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["detail"], "Invalid username or password")
+
+    def test_login_with_unknown_username_returns_same_error(self):
+        response = self.client.post(
+            "/api/auth/login",
+            json={"username": "unknown", "password": "any password"},
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["detail"], "Invalid username or password")
+
+    def test_expired_access_token_is_rejected(self):
+        expired_token = jwt.encode(
+            {
+                "sub": "123",
+                "exp": datetime.now(timezone.utc) - timedelta(seconds=1),
+            },
+            os.environ["JWT_SECRET_KEY"],
+            algorithm="HS256",
+        )
+
+        with self.assertRaises(jwt.ExpiredSignatureError):
+            decode_access_token(expired_token)
+
+    def test_access_token_rejects_different_signing_secret(self):
+        token = create_access_token(subject="123")
+        different_secret = "another-test-secret-key-with-at-least-32-bytes"
+
+        with patch.dict(os.environ, {"JWT_SECRET_KEY": different_secret}):
+            with self.assertRaises(jwt.InvalidSignatureError):
+                decode_access_token(token)
+
+    def test_missing_jwt_secret_is_rejected(self):
+        with patch.dict(os.environ):
+            os.environ.pop("JWT_SECRET_KEY", None)
+            with self.assertRaisesRegex(RuntimeError, "JWT_SECRET_KEY"):
+                create_access_token(subject="123")
+
+    def test_short_jwt_secret_is_rejected(self):
+        with patch.dict(os.environ, {"JWT_SECRET_KEY": "s" * 31}):
+            with self.assertRaisesRegex(RuntimeError, "32 bytes"):
+                create_access_token(subject="123")
+
+    def test_zero_custom_token_expiration_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "greater than zero"):
+            create_access_token(subject="123", expires_delta=timedelta(0))
+
+    def test_negative_custom_token_expiration_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "greater than zero"):
+            create_access_token(subject="123", expires_delta=timedelta(seconds=-1))
 
 
 if __name__ == "__main__":

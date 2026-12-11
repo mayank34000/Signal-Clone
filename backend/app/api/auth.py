@@ -4,9 +4,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import hash_password
+from app.core.security import create_access_token, hash_password, verify_password
 from app.models import User
-from app.schemas.auth import UserRegistrationRequest, UserRegistrationResponse
+from app.schemas.auth import (
+    LoginRequest,
+    LoginResponse,
+    UserRegistrationRequest,
+    UserRegistrationResponse,
+)
 
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -54,3 +59,21 @@ def register_user(
         ) from error
 
     return user
+
+
+@router.post("/login", response_model=LoginResponse)
+def login_user(
+    request: LoginRequest,
+    db: Session = Depends(get_db),
+) -> LoginResponse:
+    user = db.scalar(select(User).where(User.username == request.username))
+
+    if user is None or not verify_password(request.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    access_token = create_access_token(subject=str(user.id))
+    return LoginResponse(access_token=access_token, token_type="bearer")
