@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { useAuth } from "@/components/auth/auth-provider";
 import { CURRENT_USER_ID, mockMessages } from "@/components/chat/mock-messages";
 import type { MockMessage } from "@/components/chat/types";
 import { ChatPanel } from "@/components/chat/chat-panel";
@@ -16,6 +17,7 @@ function sortConversationsByActivity(conversations: MockConversation[]) {
 }
 
 export function AppShell() {
+  const { logout } = useAuth();
   const [conversations, setConversations] = useState(() =>
     sortConversationsByActivity(mockConversations),
   );
@@ -80,6 +82,7 @@ export function AppShell() {
           conversations={conversations}
           selectedConversationId={selectedConversationId}
           onSelectConversation={handleSelectConversation}
+          onLogout={logout}
         />
       </aside>
       <main

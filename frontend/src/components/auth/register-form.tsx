@@ -5,10 +5,13 @@ import { useState, type FormEvent } from "react";
 
 import { AuthField, authInputClassName } from "@/components/auth/auth-field";
 import { PasswordField } from "@/components/auth/password-field";
+import { useAuth } from "@/components/auth/auth-provider";
+import { ApiError } from "@/lib/api-client";
 
 type RegisterErrors = {
   username?: string;
   displayName?: string;
+  phoneNumber?: string;
   password?: string;
   confirmPassword?: string;
 };
@@ -20,8 +23,12 @@ export function RegisterForm() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [errors, setErrors] = useState<RegisterErrors>({});
+  const [serverError, setServerError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { register } = useAuth();
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     const nextErrors: RegisterErrors = {};
@@ -41,6 +48,36 @@ export function RegisterForm() {
     }
 
     setErrors(nextErrors);
+    setServerError("");
+    setSuccessMessage("");
+    if (Object.keys(nextErrors).length > 0) return;
+
+    setIsSubmitting(true);
+    try {
+      await register({
+        username: username.trim(),
+        display_name: displayName.trim(),
+        password,
+        ...(phoneNumber.trim() ? { phone_number: phoneNumber.trim() } : {}),
+      });
+      setSuccessMessage("Account created. You can now sign in.");
+    } catch (error) {
+      if (error instanceof ApiError) {
+        setErrors({
+          username: error.fieldErrors.username,
+          displayName: error.fieldErrors.display_name,
+          phoneNumber: error.fieldErrors.phone_number,
+          password: error.fieldErrors.password,
+        });
+      }
+      setServerError(
+        error instanceof Error
+          ? error.message
+          : "Unable to create your account. Please try again.",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   return (
@@ -54,6 +91,8 @@ export function RegisterForm() {
           onChange={(event) => {
             setUsername(event.target.value);
             setErrors((current) => ({ ...current, username: undefined }));
+            setServerError("");
+            setSuccessMessage("");
           }}
           autoComplete="username"
           maxLength={50}
@@ -77,6 +116,8 @@ export function RegisterForm() {
           onChange={(event) => {
             setDisplayName(event.target.value);
             setErrors((current) => ({ ...current, displayName: undefined }));
+            setServerError("");
+            setSuccessMessage("");
           }}
           autoComplete="name"
           maxLength={100}
@@ -89,13 +130,23 @@ export function RegisterForm() {
         />
       </AuthField>
 
-      <AuthField id="register-phone-number" label="Phone number" optional>
+      <AuthField
+        id="register-phone-number"
+        label="Phone number"
+        optional
+        error={errors.phoneNumber}
+      >
         <input
           id="register-phone-number"
           name="phoneNumber"
           type="tel"
           value={phoneNumber}
-          onChange={(event) => setPhoneNumber(event.target.value)}
+          onChange={(event) => {
+            setPhoneNumber(event.target.value);
+            setErrors((current) => ({ ...current, phoneNumber: undefined }));
+            setServerError("");
+            setSuccessMessage("");
+          }}
           autoComplete="tel"
           maxLength={20}
           className={authInputClassName}
@@ -117,6 +168,8 @@ export function RegisterForm() {
                 : "Passwords do not match."
               : current.confirmPassword,
           }));
+          setServerError("");
+          setSuccessMessage("");
         }}
         autoComplete="new-password"
         error={errors.password}
@@ -129,16 +182,31 @@ export function RegisterForm() {
         onChange={(value) => {
           setConfirmPassword(value);
           setErrors((current) => ({ ...current, confirmPassword: undefined }));
+          setServerError("");
+          setSuccessMessage("");
         }}
         autoComplete="new-password"
         error={errors.confirmPassword}
       />
 
+      {serverError && (
+        <p role="alert" className="text-sm leading-5 text-[#ff9b9b]">
+          {serverError}
+        </p>
+      )}
+      {successMessage && (
+        <p role="status" className="text-sm leading-5 text-[#9ed8ae]">
+          {successMessage}
+        </p>
+      )}
+
       <button
         type="submit"
-        className="mt-2 h-12 w-full rounded-xl bg-[#3a76f0] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#4b83f2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9dbbff] focus-visible:ring-offset-2 focus-visible:ring-offset-[#151d24]"
+        disabled={isSubmitting}
+        aria-busy={isSubmitting}
+        className="mt-2 h-12 w-full rounded-xl bg-[#3a76f0] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#4b83f2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9dbbff] focus-visible:ring-offset-2 focus-visible:ring-offset-[#151d24] disabled:cursor-wait disabled:opacity-70"
       >
-        Create account
+        {isSubmitting ? "Creating account..." : "Create account"}
       </button>
 
       <p className="pt-1 text-center text-sm text-[#9caab4]">

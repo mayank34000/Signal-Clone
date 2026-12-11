@@ -4,12 +4,14 @@ type ConversationListProps = {
   conversations: MockConversation[];
   selectedConversationId: string | null;
   onSelectConversation: (conversation: MockConversation) => void;
+  onLogout: () => void;
 };
 
 export function ConversationList({
   conversations,
   selectedConversationId,
   onSelectConversation,
+  onLogout,
 }: ConversationListProps) {
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="inbox-title">
@@ -26,9 +28,18 @@ export function ConversationList({
           </h1>
           <p className="text-xs text-[#97a6b2]">Private messenger</p>
         </div>
-        <span className="rounded-full border border-[#34424c] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#9aa9b4]">
-          Inbox
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="rounded-full border border-[#34424c] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#9aa9b4]">
+            Inbox
+          </span>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="rounded-lg px-2 py-1.5 text-xs font-medium text-[#9caab4] outline-none hover:bg-[#202b34] hover:text-white focus-visible:ring-2 focus-visible:ring-[#6b95ed]"
+          >
+            Sign out
+          </button>
+        </div>
       </header>
 
       <div className="px-4 pb-4">
