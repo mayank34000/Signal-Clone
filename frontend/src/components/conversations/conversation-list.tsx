@@ -1,6 +1,15 @@
 import { mockConversations } from "@/components/conversations/mock-conversations";
+import type { MockConversation } from "@/components/conversations/mock-conversations";
 
-export function ConversationList() {
+type ConversationListProps = {
+  selectedConversationId: string | null;
+  onSelectConversation: (conversation: MockConversation) => void;
+};
+
+export function ConversationList({
+  selectedConversationId,
+  onSelectConversation,
+}: ConversationListProps) {
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="inbox-title">
       <header className="flex items-center gap-3 px-5 pb-5 pt-6">
@@ -57,7 +66,16 @@ export function ConversationList() {
       >
         {mockConversations.map((conversation) => (
           <li key={conversation.id}>
-            <article className="flex items-center gap-3 rounded-xl px-3 py-3 transition-colors hover:bg-[#202b34]">
+            <button
+              type="button"
+              onClick={() => onSelectConversation(conversation)}
+              aria-pressed={selectedConversationId === conversation.id}
+              className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#6b95ed] ${
+                selectedConversationId === conversation.id
+                  ? "bg-[#263543]"
+                  : "hover:bg-[#202b34]"
+              }`}
+            >
               <div
                 aria-hidden="true"
                 className={`flex size-12 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${conversation.avatarColor}`}
@@ -80,7 +98,7 @@ export function ConversationList() {
                   {conversation.preview}
                 </p>
               </div>
-            </article>
+            </button>
           </li>
         ))}
       </ul>
