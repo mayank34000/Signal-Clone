@@ -55,10 +55,6 @@ This is an educational clone, not an official Signal client or a security-equiva
 
 File and media sharing are not currently exposed as a working user feature.
 
-## Screenshots
-
-Screenshots are not checked into this repository yet. Add real captures here when available; no preview URLs are fabricated.
-
 <!-- Suggested captures: inbox and unread badges, a direct chat, a group chat, and Settings. -->
 
 ## Technology stack
@@ -418,7 +414,3 @@ Configure backend `REALTIME_PROVIDER=ably` and a private backend `ABLY_API_KEY`.
 3. Add or update tests for behavior changes and document configuration changes.
 4. Run the backend test suite and frontend lint, TypeScript, and production build checks before submitting a pull request.
 5. Never include secrets, production database data, or private user content in a change.
-
-## License
-
-No license has been specified in this repository. All rights are reserved unless the project owner adds a license.
