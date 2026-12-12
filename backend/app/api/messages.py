@@ -906,7 +906,10 @@ def realtime_token(conversation_id: int, current_user: User = Depends(get_curren
                    db: Session = Depends(get_db)) -> dict:
     _require_membership(db, conversation_id, current_user.id)
     if provider_name() != "ably":
-        raise HTTPException(status_code=404, detail="Managed realtime is not enabled")
+        raise HTTPException(
+            status_code=503,
+            detail="Realtime is unavailable: configure REALTIME_PROVIDER=ably on Vercel",
+        )
     token = issue_channel_token(current_user.id, conversation_id)
     return {"token": token, "expires_at": int(time.time()) + 3600}
 
@@ -915,7 +918,10 @@ def realtime_token(conversation_id: int, current_user: User = Depends(get_curren
 def realtime_inbox_token(current_user: User = Depends(get_current_user),
                          db: Session = Depends(get_db)) -> dict:
     if provider_name() != "ably":
-        raise HTTPException(status_code=404, detail="Managed realtime is not enabled")
+        raise HTTPException(
+            status_code=503,
+            detail="Realtime is unavailable: configure REALTIME_PROVIDER=ably on Vercel",
+        )
     conversation_ids = db.scalars(select(ConversationMember.conversation_id).where(
         ConversationMember.user_id == current_user.id,
         ConversationMember.left_at.is_(None),

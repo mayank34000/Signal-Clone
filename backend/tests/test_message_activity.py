@@ -305,6 +305,15 @@ class MessageActivityTests(unittest.TestCase):
                 with self.assertRaises(HTTPException):
                     self.api.realtime_token(self.other_id, db.get(self.models.User, self.bob_id), db)
 
+    def test_vercel_realtime_token_reports_missing_ably_configuration(self):
+        with patch.dict(os.environ, {"VERCEL": "1", "REALTIME_PROVIDER": "local"}):
+            with self.Session() as db:
+                bob = db.get(self.models.User, self.bob_id)
+                with self.assertRaises(HTTPException) as error:
+                    self.api.realtime_inbox_token(bob, db)
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertIn("REALTIME_PROVIDER=ably", error.exception.detail)
+
     def test_publication_is_requested_only_after_database_commit(self):
         observations = []
         async def verify_publish(conversation_id, event, **kwargs):
