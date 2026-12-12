@@ -29,6 +29,46 @@ export function useChatSocket(
   }, []);
 
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_REALTIME_PROVIDER === "ably" || !userId || !getAccessTokenSnapshot()) return;
+    let stopped = false;
+    let attempts = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let socket: WebSocket | null = null;
+    const connectInbox = () => {
+      if (stopped) return;
+      const token = getAccessTokenSnapshot();
+      if (!token) return;
+      const url = new URL("/ws/inbox", API_URL);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(url, ["signal-chat", `bearer.${token}`]);
+      socket.onopen = () => {
+        const reconnected = attempts > 0;
+        attempts = 0;
+        if (reconnected) callbacksRef.current.onReconnect();
+      };
+      socket.onmessage = (event) => {
+        try {
+          callbacksRef.current.onEvent(JSON.parse(String(event.data)) as RealtimeEvent);
+        } catch { /* The unread-count API repairs missed or malformed events. */ }
+      };
+      socket.onerror = () => socket?.close();
+      socket.onclose = (event) => {
+        if (stopped) return;
+        if (event.code === 4401) { clearAccessToken(); return; }
+        if (event.code >= 4400 && event.code < 4500) return;
+        attempts += 1;
+        retryTimer = setTimeout(connectInbox, Math.min(1000 * 2 ** (attempts - 1), 30_000));
+      };
+    };
+    connectInbox();
+    return () => {
+      stopped = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      socket?.close(1000, "Inbox changed");
+    };
+  }, [revision, userId]);
+
+  useEffect(() => {
     const isAbly = process.env.NEXT_PUBLIC_REALTIME_PROVIDER === "ably";
     if ((!conversationId && !isAbly) || (isAbly && !userId) || !getAccessTokenSnapshot()) return;
     let stopped = false;

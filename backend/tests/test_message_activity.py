@@ -41,6 +41,8 @@ class MessageActivityTests(unittest.TestCase):
 
     def setUp(self):
         self.api.manager.active.clear()
+        self.api.manager.inboxes.clear()
+        self.api.manager.inbox_socket_users.clear()
         with self.Session() as db:
             for table in reversed(self.database.Base.metadata.sorted_tables):
                 db.execute(table.delete())
@@ -98,6 +100,7 @@ class MessageActivityTests(unittest.TestCase):
             self.assertEqual(second["status"], "delivered")
             self.assertEqual(second["delivered_at"], timestamp)
             self.assertTrue(timestamp)
+            self.assertEqual(self.api.unread_counts(bob, db)["total_unread"], 1)
 
     def test_read_cursor_updates_receipts_unread_count_and_cannot_regress(self):
         first = self.make_message(client_id="first")
@@ -131,6 +134,136 @@ class MessageActivityTests(unittest.TestCase):
             self.assertEqual(self.api.unread_counts(alice, db)["total_unread"], 1)
             self.assertEqual(self.api.unread_counts(bob, db)["total_unread"], 1)
             self.assertEqual(self.api.unread_counts(self.eve, db)["total_unread"], 0)
+
+    def test_incoming_direct_message_increments_recipient_but_not_sender(self):
+        self.make_message(sender_id=self.alice_id, client_id="direct-incoming")
+        with self.Session() as db:
+            alice = db.get(self.models.User, self.alice_id)
+            bob = db.get(self.models.User, self.bob_id)
+            alice_counts = self.api.unread_counts(alice, db)
+            bob_counts = self.api.unread_counts(bob, db)
+            self.assertEqual(alice_counts["total_unread"], 0)
+            self.assertEqual(bob_counts["conversations"], [{"conversation_id": str(self.conversation_id), "unread_count": 1}])
+
+    def test_opening_conversation_clears_its_unread_count(self):
+        message_id = self.make_message(sender_id=self.alice_id, client_id="open-read")
+        with self.Session() as db:
+            bob = db.get(self.models.User, self.bob_id)
+            before = self.api.unread_counts(bob, db)
+            self.assertEqual(before["total_unread"], 1)
+            self.run_async(self.api.acknowledge_read(self.conversation_id,
+                self.api.ReadRequest(message_id=message_id), bob, db))
+            after = self.api.unread_counts(bob, db)
+            self.assertEqual(after["total_unread"], 0)
+            self.assertEqual(after["conversations"], [])
+
+    def test_reading_one_conversation_does_not_clear_another(self):
+        with self.Session() as db:
+            other = self.models.Conversation(conversation_type="direct", creator_id=self.alice_id)
+            db.add(other)
+            db.flush()
+            db.add_all([
+                self.models.ConversationMember(conversation_id=other.id, user_id=self.alice_id),
+                self.models.ConversationMember(conversation_id=other.id, user_id=self.bob_id),
+            ])
+            db.commit()
+            other_id = other.id
+        first_id = self.make_message(sender_id=self.alice_id, client_id="first-conversation")
+        with self.Session() as db:
+            bob = db.get(self.models.User, self.bob_id)
+            self.run_async(self.api.create_message(other_id,
+                {"content": "other", "client_message_id": "second-conversation"},
+                db.get(self.models.User, self.alice_id), db))
+            self.run_async(self.api.acknowledge_read(self.conversation_id,
+                self.api.ReadRequest(message_id=first_id), bob, db))
+            counts = self.api.unread_counts(bob, db)
+            self.assertEqual(counts["conversations"], [{"conversation_id": str(other_id), "unread_count": 1}])
+
+    def test_multiple_incoming_messages_increment_exactly_once_each(self):
+        for index in range(3):
+            self.make_message(sender_id=self.alice_id, client_id=f"multiple-{index}")
+        # An HTTP retry with the same idempotency key must not add another unread message.
+        self.make_message(sender_id=self.alice_id, client_id="multiple-0")
+        with self.Session() as db:
+            bob = db.get(self.models.User, self.bob_id)
+            counts = self.api.unread_counts(bob, db)
+            self.assertEqual(counts["total_unread"], 3)
+            self.assertEqual(counts["conversations"][0]["unread_count"], 3)
+
+    def test_group_unread_counts_are_independent_for_each_member(self):
+        with self.Session() as db:
+            group = self.models.Conversation(conversation_type="group", group_name="group", creator_id=self.alice_id)
+            db.add(group)
+            db.flush()
+            db.add_all([
+                self.models.ConversationMember(conversation_id=group.id, user_id=self.alice_id, role="admin"),
+                self.models.ConversationMember(conversation_id=group.id, user_id=self.bob_id),
+                self.models.ConversationMember(conversation_id=group.id, user_id=self.eve_id),
+            ])
+            db.commit()
+            group_id = group.id
+        with self.Session() as db:
+            alice = db.get(self.models.User, self.alice_id)
+            self.run_async(self.api.create_message(group_id,
+                {"content": "group hello", "client_message_id": "group-unread"}, alice, db))
+        with self.Session() as db:
+            bob = db.get(self.models.User, self.bob_id)
+            eve = db.get(self.models.User, self.eve_id)
+            alice = db.get(self.models.User, self.alice_id)
+            self.assertEqual(self.api.unread_counts(bob, db)["total_unread"], 1)
+            self.assertEqual(self.api.unread_counts(eve, db)["total_unread"], 1)
+            self.assertEqual(self.api.unread_counts(alice, db)["total_unread"], 0)
+            message_id = db.scalar(select(self.models.Message.id).where(
+                self.models.Message.conversation_id == group_id))
+            self.run_async(self.api.acknowledge_read(group_id,
+                self.api.ReadRequest(message_id=message_id), bob, db))
+            self.assertEqual(self.api.unread_counts(bob, db)["total_unread"], 0)
+            self.assertEqual(self.api.unread_counts(eve, db)["total_unread"], 1)
+
+    def test_unread_realtime_updates_include_each_members_own_count(self):
+        published = []
+        async def capture(user_id, event):
+            published.append((user_id, event))
+        with patch.object(self.api, "publish_user_event", capture):
+            self.make_message(sender_id=self.alice_id, client_id="inbox-unread")
+        updates = {user_id: event["data"] for user_id, event in published
+                   if event["type"] == "conversation:unread_updated"}
+        self.assertEqual(updates[self.alice_id], {"conversation_id": str(self.conversation_id), "unread_count": 0})
+        self.assertEqual(updates[self.bob_id], {"conversation_id": str(self.conversation_id), "unread_count": 1})
+
+    def test_local_inbox_delivers_unread_update_only_to_its_recipient(self):
+        class CaptureSocket:
+            def __init__(self): self.events = []
+            async def accept(self, subprotocol=None): pass
+            async def send_json(self, event): self.events.append(event)
+
+        alice_socket, bob_socket = CaptureSocket(), CaptureSocket()
+        self.run_async(self.api.manager.connect_inbox(self.alice_id, alice_socket))
+        self.run_async(self.api.manager.connect_inbox(self.bob_id, bob_socket))
+        message_id = self.make_message(sender_id=self.alice_id, client_id="targeted-local-inbox")
+        self.assertEqual(alice_socket.events[0]["data"]["unread_count"], 0)
+        self.assertEqual(bob_socket.events[0]["data"], {
+            "conversation_id": str(self.conversation_id), "unread_count": 1,
+        })
+        self.assertTrue(all(event["type"] == "conversation:unread_updated" for event in bob_socket.events))
+        with self.Session() as db:
+            bob = db.get(self.models.User, self.bob_id)
+            self.run_async(self.api.acknowledge_read(self.conversation_id,
+                self.api.ReadRequest(message_id=message_id), bob, db))
+        self.assertEqual(bob_socket.events[-1]["data"]["unread_count"], 0)
+
+    def test_refetch_returns_authoritative_unread_counts_after_read(self):
+        message_id = self.make_message(sender_id=self.alice_id, client_id="refresh-unread")
+        with self.Session() as db:
+            bob = db.get(self.models.User, self.bob_id)
+            fetched = self.api.unread_counts(bob, db)
+            self.assertEqual(fetched["total_unread"], 1)
+            self.assertEqual(fetched["conversations"][0]["conversation_id"], str(self.conversation_id))
+            self.run_async(self.api.acknowledge_read(self.conversation_id,
+                self.api.ReadRequest(message_id=message_id), bob, db))
+            refreshed = self.api.unread_counts(bob, db)
+            self.assertEqual(refreshed["total_unread"], 0)
+            self.assertEqual(refreshed["conversations"], [])
 
     def test_typing_is_ephemeral_scoped_and_requires_membership(self):
         class CaptureSocket:

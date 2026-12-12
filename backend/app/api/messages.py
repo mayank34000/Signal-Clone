@@ -20,7 +20,7 @@ from app.models.conversation_member import ConversationMember
 from app.models.message import Message
 from app.models.message_receipt import MessageReceipt
 from app.models.user import User
-from app.core.realtime import issue_channel_token, issue_channels_token, provider_name, publish_event
+from app.core.realtime import issue_channel_token, issue_channels_token, provider_name, publish_event, publish_user_event
 
 
 router = APIRouter(tags=["messages"])
@@ -80,6 +80,8 @@ class ConnectionManager:
     def __init__(self) -> None:
         self.active: dict[int, set[WebSocket]] = {}
         self.socket_users: dict[WebSocket, int] = {}
+        self.inboxes: dict[int, set[WebSocket]] = {}
+        self.inbox_socket_users: dict[WebSocket, int] = {}
 
     async def connect(self, conversation_id: int, websocket: WebSocket, user_id: int | None = None) -> None:
         await websocket.accept(subprotocol="signal-chat")
@@ -119,8 +121,63 @@ class ConnectionManager:
         for connection in failed:
             self.disconnect(conversation_id, connection)
 
+    async def connect_inbox(self, user_id: int, websocket: WebSocket) -> None:
+        await websocket.accept(subprotocol="signal-chat")
+        self.inboxes.setdefault(user_id, set()).add(websocket)
+        self.inbox_socket_users[websocket] = user_id
+
+    def disconnect_inbox(self, user_id: int, websocket: WebSocket) -> None:
+        connections = self.inboxes.get(user_id)
+        if connections is None:
+            return
+        connections.discard(websocket)
+        self.inbox_socket_users.pop(websocket, None)
+        if not connections:
+            self.inboxes.pop(user_id, None)
+
+    async def broadcast_user(self, user_id: int, payload: dict) -> None:
+        connections = tuple(self.inboxes.get(user_id, ()))
+        failed: list[WebSocket] = []
+        for connection in connections:
+            try:
+                await connection.send_json(payload)
+            except (RuntimeError, WebSocketDisconnect):
+                failed.append(connection)
+        for connection in failed:
+            self.disconnect_inbox(user_id, connection)
+
 
 manager = ConnectionManager()
+
+
+def _unread_rows_for_conversation(db: Session, conversation_id: int) -> dict[int, int]:
+    rows = db.execute(
+        select(ConversationMember.user_id, func.count(Message.id))
+        .join(Message, Message.conversation_id == ConversationMember.conversation_id)
+        .outerjoin(MessageReceipt, and_(MessageReceipt.message_id == Message.id,
+                                        MessageReceipt.recipient_id == ConversationMember.user_id))
+        .where(ConversationMember.conversation_id == conversation_id,
+               ConversationMember.left_at.is_(None),
+               Message.created_at >= ConversationMember.joined_at,
+               Message.deleted_at.is_(None),
+               Message.sender_id != ConversationMember.user_id,
+               MessageReceipt.read_at.is_(None))
+        .group_by(ConversationMember.user_id)
+    ).all()
+    return {user_id: count for user_id, count in rows}
+
+
+async def _publish_unread_updates(db: Session, conversation_id: int) -> None:
+    counts = _unread_rows_for_conversation(db, conversation_id)
+    member_ids = db.scalars(select(ConversationMember.user_id).where(
+        ConversationMember.conversation_id == conversation_id,
+        ConversationMember.left_at.is_(None),
+    )).all()
+    for user_id in member_ids:
+        await publish_user_event(user_id, {
+            "type": "conversation:unread_updated",
+            "data": {"conversation_id": str(conversation_id), "unread_count": counts.get(user_id, 0)},
+        })
 
 
 @router.get("/api/conversations/{conversation_id}/messages")
@@ -261,6 +318,7 @@ async def create_message(
     event = {"type": "message:new", "data": message_data(message, status_value, summary)}
     await publish_event(conversation_id, event)
     await publish_event(conversation_id, {"type": "conversation:unread_updated", "data": {"conversation_id": str(conversation_id)}})
+    await _publish_unread_updates(db, conversation_id)
     return message_data(message, status_value, summary)
 
 
@@ -345,6 +403,7 @@ async def acknowledge_read(conversation_id: int, payload: ReadRequest,
             "message_ids": [str(message_id) for message_id in changed],
             "recipient_id": str(current_user.id), "read_at": now.isoformat(), "receipts": receipts}})
         await publish_event(conversation_id, {"type": "conversation:unread_updated", "data": {"conversation_id": str(conversation_id)}})
+        await _publish_unread_updates(db, conversation_id)
     return {"conversation_id": str(conversation_id), "through_message_id": str(payload.message_id),
             "read_message_ids": [str(message_id) for message_id in changed], "read_at": now.isoformat()}
 
@@ -414,6 +473,34 @@ def _authenticate_websocket(token: str | None, db: Session) -> User | None:
         return db.get(User, user_id) if user_id > 0 else None
     except (jwt.PyJWTError, RuntimeError, TypeError, ValueError):
         return None
+
+
+@router.websocket("/ws/inbox")
+async def inbox_socket(websocket: WebSocket) -> None:
+    if os.getenv("VERCEL"):
+        await websocket.close(code=1013, reason="Use the managed realtime provider")
+        return
+    db = SessionLocal()
+    protocols = websocket.headers.get("sec-websocket-protocol", "").split(",")
+    token = next(
+        (protocol.strip()[7:] for protocol in protocols if protocol.strip().startswith("bearer.")),
+        None,
+    )
+    user = _authenticate_websocket(token, db)
+    if user is None:
+        await websocket.close(code=4401, reason="Authentication required")
+        db.close()
+        return
+    user_id = user.id
+    await manager.connect_inbox(user_id, websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        manager.disconnect_inbox(user_id, websocket)
+        db.close()
 
 
 @router.websocket("/ws/chat/{conversation_id}")
@@ -519,6 +606,8 @@ async def chat_socket(websocket: WebSocket, conversation_id: int) -> None:
                     continue
             summary = _receipt_summary(db, message.id)
             await manager.broadcast(conversation_id, {"type": "message", "data": message_data(message, _aggregate_receipt_status(summary), summary)})
+            await manager.broadcast(conversation_id, {"type": "conversation:unread_updated", "data": {"conversation_id": str(conversation_id)}})
+            await _publish_unread_updates(db, conversation_id)
     except WebSocketDisconnect:
         pass
     finally:

@@ -170,6 +170,8 @@ export function AppShell() {
   const typingTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [groupDetails, setGroupDetails] = useState<GroupResponse | null>(null);
   const [groupDetailsOpen, setGroupDetailsOpen] = useState(false);
+  const unreadFetchSequenceRef = useRef(0);
+  const unreadEventRevisionRef = useRef(0);
   const readAckRef = useRef(new Set<string>());
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -201,7 +203,10 @@ export function AppShell() {
   }, []);
 
   const refreshUnreadCounts = useCallback(() => {
+    const sequence = ++unreadFetchSequenceRef.current;
+    const eventRevision = unreadEventRevisionRef.current;
     getUnreadCounts().then(({ conversations: counts }) => {
+      if (sequence !== unreadFetchSequenceRef.current || eventRevision !== unreadEventRevisionRef.current) return;
       const countById = new Map(counts.map((item) => [item.conversation_id, item.unread_count]));
       setConversations((current) => current.map((conversation) => ({
         ...conversation,
@@ -254,6 +259,12 @@ export function AppShell() {
         }
       }
     }
+    if (event.type === "conversation:unread_updated") {
+      // The count in the event is a useful hint, but DB counts are authoritative.
+      // Re-fetch after each event so an out-of-order older event cannot regress a badge.
+      unreadEventRevisionRef.current += 1;
+      refreshUnreadCounts();
+    }
     if (event.type === "conversation:added") setReloadKey((current) => current + 1);
     if (event.type === "conversation:removed") {
       const conversationId = String((event.data as { conversation_id?: string }).conversation_id ?? "");
@@ -269,7 +280,7 @@ export function AppShell() {
       const conversationId = Number((event.data as { conversation_id?: string }).conversation_id);
       if (Number.isSafeInteger(conversationId)) void refreshGroupState(conversationId).catch(() => undefined);
     }
-    if (event.type === "message:new" || event.type === "message" || event.type === "conversation:unread_updated" || event.type === "message:read") refreshUnreadCounts();
+    if (event.type === "message:new" || event.type === "message" || event.type === "message:read") refreshUnreadCounts();
   }, [currentUserId, refreshGroupState, refreshUnreadCounts, selectedConversationId]);
 
   const syncSelectedConversation = useCallback(() => {

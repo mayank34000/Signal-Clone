@@ -150,7 +150,10 @@ class MessageApiTests(unittest.TestCase):
         socket = FakeWebSocket([json.dumps(event), json.dumps(event)])
         socket.headers = {"sec-websocket-protocol": f"signal-chat, bearer.{self.alice_token}"}
         run_immediate(self.message_api.chat_socket(socket, self.conversation_id))
-        self.assertEqual(socket.sent[0], socket.sent[1])
+        message_events = [item for item in socket.sent if item["type"] == "message"]
+        unread_events = [item for item in socket.sent if item["type"] == "conversation:unread_updated"]
+        self.assertEqual(message_events[0], message_events[1])
+        self.assertEqual(len(unread_events), 2)
         self.assertEqual(self.count_messages(), 1)
 
     def test_invalid_payloads_are_rejected_without_saving(self):

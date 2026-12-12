@@ -106,7 +106,13 @@ async def publish_event(conversation_id: int, event: dict[str, Any], *, ephemera
 
 
 async def publish_user_event(user_id: int, event: dict[str, Any]) -> None:
-    if provider_name() != "ably":
+    provider = provider_name()
+    if provider == "local":
+        from app.api.messages import manager
+
+        await manager.broadcast_user(user_id, event)
+        return
+    if provider != "ably":
         return
     try:
         await asyncio.to_thread(_ably_publish, f"user:{user_id}:inbox", event)

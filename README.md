@@ -55,6 +55,8 @@ For an existing SQLite or PostgreSQL database, run `python -m app.db_setup upgra
 
 Local development keeps the authenticated FastAPI WebSocket and SQLite database. Set `REALTIME_PROVIDER=local` (the default) and leave `NEXT_PUBLIC_REALTIME_PROVIDER` unset.
 
+The local client keeps a user-scoped `/ws/inbox` connection for unread-count changes alongside its selected conversation socket, so messages arriving in other conversations can update the sidebar immediately.
+
 For production, create separate Vercel projects with `frontend` and `backend` as their respective project roots. The backend exports FastAPI from `backend/index.py`; Vercel serves its HTTP endpoints as a Python Function. The native `/ws` route is deliberately closed on Vercel because a serverless function is not used as a persistent WebSocket host. Production clients use Ably subscriptions instead.
 
 Configure the frontend project with:
