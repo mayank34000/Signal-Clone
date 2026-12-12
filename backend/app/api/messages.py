@@ -820,10 +820,30 @@ async def acknowledge_delivered(conversation_id: int, message_id: int,
     if receipt is None:
         receipt = MessageReceipt(message_id=message_id, recipient_id=current_user.id, status="sent")
         db.add(receipt)
+        try:
+            db.flush()
+        except IntegrityError:
+            # A concurrent read/delivery acknowledgement may have inserted the
+            # unique receipt after the lookup. Reload its committed state.
+            db.rollback()
+            receipt = db.scalar(select(MessageReceipt).where(
+                MessageReceipt.message_id == message_id,
+                MessageReceipt.recipient_id == current_user.id,
+            ))
+            if receipt is None:
+                raise
     if receipt.status == "sent":
-        receipt.status = "delivered"
-        receipt.delivered_at = datetime.now(timezone.utc)
+        # Make the transition conditional in SQL. A concurrent read may have
+        # advanced this row since the ORM object was loaded; never regress it.
+        db.execute(update(MessageReceipt).where(
+            MessageReceipt.id == receipt.id,
+            MessageReceipt.status == "sent",
+        ).values(
+            status="delivered",
+            delivered_at=datetime.now(timezone.utc),
+        ))
         db.commit()
+    db.refresh(receipt)
     summary = _receipt_summary(db, message_id)
     result = {"message_id": str(message_id), "recipient_id": str(current_user.id),
               "status": receipt.status, "delivered_at": receipt.delivered_at.isoformat() if receipt.delivered_at else None,

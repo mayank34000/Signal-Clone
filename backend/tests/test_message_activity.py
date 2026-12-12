@@ -102,6 +102,78 @@ class MessageActivityTests(unittest.TestCase):
             self.assertTrue(timestamp)
             self.assertEqual(self.api.unread_counts(bob, db)["total_unread"], 1)
 
+    def test_sent_delivered_read_transitions_preserve_first_timestamps(self):
+        message_id = self.make_message(client_id="receipt-transition-sequence")
+        with self.Session() as db:
+            bob = db.get(self.models.User, self.bob_id)
+            receipt = db.scalar(select(self.models.MessageReceipt).where(
+                self.models.MessageReceipt.message_id == message_id,
+                self.models.MessageReceipt.recipient_id == self.bob_id,
+            ))
+            self.assertEqual(receipt.status, "sent")
+            self.assertIsNone(receipt.delivered_at)
+            self.assertIsNone(receipt.read_at)
+
+            delivered = self.run_async(self.api.acknowledge_delivered(
+                self.conversation_id, message_id, bob, db,
+            ))
+            delivered_at = delivered["delivered_at"]
+            repeated_delivery = self.run_async(self.api.acknowledge_delivered(
+                self.conversation_id, message_id, bob, db,
+            ))
+            self.assertEqual(repeated_delivery["status"], "delivered")
+            self.assertEqual(repeated_delivery["delivered_at"], delivered_at)
+            self.assertIsNone(repeated_delivery["read_at"])
+
+            self.run_async(self.api.acknowledge_read(
+                self.conversation_id, self.api.ReadRequest(message_id=message_id), bob, db,
+            ))
+            db.refresh(receipt)
+            read_at = receipt.read_at
+            self.assertEqual(receipt.status, "read")
+            self.assertEqual(receipt.delivered_at.isoformat(), delivered_at)
+            self.assertIsNotNone(read_at)
+
+            self.run_async(self.api.acknowledge_delivered(
+                self.conversation_id, message_id, bob, db,
+            ))
+            self.run_async(self.api.acknowledge_read(
+                self.conversation_id, self.api.ReadRequest(message_id=message_id), bob, db,
+            ))
+            db.refresh(receipt)
+            self.assertEqual(receipt.status, "read")
+            self.assertEqual(receipt.delivered_at.isoformat(), delivered_at)
+            self.assertEqual(receipt.read_at, read_at)
+
+    def test_stale_delivery_ack_cannot_regress_concurrent_read_receipt(self):
+        message_id = self.make_message(client_id="concurrent-read-delivery")
+        delivery_db = self.Session()
+        read_db = self.Session()
+        try:
+            bob_for_delivery = delivery_db.get(self.models.User, self.bob_id)
+            stale_receipt = delivery_db.scalar(select(self.models.MessageReceipt).where(
+                self.models.MessageReceipt.message_id == message_id,
+                self.models.MessageReceipt.recipient_id == self.bob_id,
+            ))
+            self.assertEqual(stale_receipt.status, "sent")
+
+            bob_for_read = read_db.get(self.models.User, self.bob_id)
+            self.run_async(self.api.acknowledge_read(
+                self.conversation_id, self.api.ReadRequest(message_id=message_id), bob_for_read, read_db,
+            ))
+
+            result = self.run_async(self.api.acknowledge_delivered(
+                self.conversation_id, message_id, bob_for_delivery, delivery_db,
+            ))
+            delivery_db.refresh(stale_receipt)
+            self.assertEqual(result["status"], "read")
+            self.assertEqual(stale_receipt.status, "read")
+            self.assertIsNotNone(stale_receipt.delivered_at)
+            self.assertIsNotNone(stale_receipt.read_at)
+        finally:
+            delivery_db.close()
+            read_db.close()
+
     def test_read_cursor_updates_receipts_unread_count_and_cannot_regress(self):
         first = self.make_message(client_id="first")
         second = self.make_message(client_id="second")
