@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -36,7 +36,11 @@ class ReadRequest(BaseModel):
     message_id: int = Field(gt=0)
 
 
-def message_data(message: Message, receipt_status: str | None = None) -> dict:
+def message_data(
+    message: Message,
+    receipt_status: str | None = None,
+    receipt_summary: dict | None = None,
+) -> dict:
     created_at = message.created_at
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
@@ -48,24 +52,61 @@ def message_data(message: Message, receipt_status: str | None = None) -> dict:
         "created_at": created_at.isoformat(),
         "client_message_id": message.client_message_id,
         "receipt_status": receipt_status,
+        "receipt_summary": receipt_summary,
     }
+
+
+def _receipt_summary(db: Session, message_id: int) -> dict[str, int]:
+    row = db.execute(
+        select(
+            func.count(MessageReceipt.id),
+            func.coalesce(func.sum(case((MessageReceipt.status.in_(("delivered", "read")), 1), else_=0)), 0),
+            func.coalesce(func.sum(case((MessageReceipt.status == "read", 1), else_=0)), 0),
+        ).where(MessageReceipt.message_id == message_id)
+    ).one()
+    return {"recipient_count": int(row[0]), "delivered_count": int(row[1]), "read_count": int(row[2])}
+
+
+def _aggregate_receipt_status(summary: dict[str, int]) -> str:
+    recipients = summary["recipient_count"]
+    if recipients and summary["read_count"] == recipients:
+        return "read"
+    if recipients and summary["delivered_count"] == recipients:
+        return "delivered"
+    return "sent"
 
 
 class ConnectionManager:
     def __init__(self) -> None:
         self.active: dict[int, set[WebSocket]] = {}
+        self.socket_users: dict[WebSocket, int] = {}
 
-    async def connect(self, conversation_id: int, websocket: WebSocket) -> None:
+    async def connect(self, conversation_id: int, websocket: WebSocket, user_id: int | None = None) -> None:
         await websocket.accept(subprotocol="signal-chat")
         self.active.setdefault(conversation_id, set()).add(websocket)
+        if user_id is not None:
+            self.socket_users[websocket] = user_id
 
     def disconnect(self, conversation_id: int, websocket: WebSocket) -> None:
         connections = self.active.get(conversation_id)
         if connections is None:
             return
         connections.discard(websocket)
+        self.socket_users.pop(websocket, None)
         if not connections:
             self.active.pop(conversation_id, None)
+
+    async def disconnect_member(self, conversation_id: int, user_id: int) -> None:
+        sockets = tuple(
+            socket for socket in self.active.get(conversation_id, ())
+            if self.socket_users.get(socket) == user_id
+        )
+        for socket in sockets:
+            self.disconnect(conversation_id, socket)
+            try:
+                await socket.close(code=4403, reason="Conversation access revoked")
+            except (RuntimeError, WebSocketDisconnect):
+                pass
 
     async def broadcast(self, conversation_id: int, payload: dict) -> None:
         connections = tuple(self.active.get(conversation_id, ()))
@@ -102,15 +143,29 @@ def get_messages(
 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
+    receipt_counts = (
+        select(
+            MessageReceipt.message_id.label("message_id"),
+            func.count(MessageReceipt.id).label("recipient_count"),
+            func.coalesce(func.sum(case((MessageReceipt.status.in_(("delivered", "read")), 1), else_=0)), 0).label("delivered_count"),
+            func.coalesce(func.sum(case((MessageReceipt.status == "read", 1), else_=0)), 0).label("read_count"),
+        )
+        .group_by(MessageReceipt.message_id)
+        .subquery()
+    )
     rows = db.execute(
-        select(Message, MessageReceipt.status)
+        select(
+            Message,
+            MessageReceipt.status,
+            receipt_counts.c.recipient_count,
+            receipt_counts.c.delivered_count,
+            receipt_counts.c.read_count,
+        )
         .outerjoin(
             MessageReceipt,
-            and_(MessageReceipt.message_id == Message.id, or_(
-                and_(Message.sender_id == current_user.id, MessageReceipt.recipient_id != current_user.id),
-                and_(Message.sender_id != current_user.id, MessageReceipt.recipient_id == current_user.id),
-            )),
+            and_(MessageReceipt.message_id == Message.id, MessageReceipt.recipient_id == current_user.id),
         )
+        .outerjoin(receipt_counts, receipt_counts.c.message_id == Message.id)
         .where(Message.conversation_id == conversation_id)
         .order_by(Message.created_at.desc(), Message.id.desc())
         .offset(offset)
@@ -119,7 +174,18 @@ def get_messages(
     has_more = len(rows) > limit
     page = list(reversed(rows[:limit]))
     return {
-        "messages": [message_data(message, receipt_status) for message, receipt_status in page],
+        "messages": [
+            message_data(
+                message,
+                _aggregate_receipt_status({
+                    "recipient_count": recipient_count or 0,
+                    "delivered_count": delivered_count or 0,
+                    "read_count": read_count or 0,
+                }) if message.sender_id == current_user.id else receipt_status,
+                {"recipient_count": recipient_count or 0, "delivered_count": delivered_count or 0, "read_count": read_count or 0},
+            )
+            for message, receipt_status, recipient_count, delivered_count, read_count in page
+        ],
         "has_more": has_more,
         "next_cursor": offset + limit if has_more else None,
     }
@@ -190,10 +256,12 @@ async def create_message(
             ))
             if message is None:
                 raise HTTPException(status_code=409, detail="Message could not be saved")
-    event = {"type": "message:new", "data": message_data(message, "sent")}
+    summary = _receipt_summary(db, message.id)
+    status_value = _aggregate_receipt_status(summary)
+    event = {"type": "message:new", "data": message_data(message, status_value, summary)}
     await publish_event(conversation_id, event)
     await publish_event(conversation_id, {"type": "conversation:unread_updated", "data": {"conversation_id": str(conversation_id)}})
-    return message_data(message, "sent")
+    return message_data(message, status_value, summary)
 
 
 @router.get("/api/conversations/unread-counts")
@@ -235,9 +303,11 @@ async def acknowledge_delivered(conversation_id: int, message_id: int,
         receipt.status = "delivered"
         receipt.delivered_at = datetime.now(timezone.utc)
         db.commit()
+    summary = _receipt_summary(db, message_id)
     result = {"message_id": str(message_id), "recipient_id": str(current_user.id),
               "status": receipt.status, "delivered_at": receipt.delivered_at.isoformat() if receipt.delivered_at else None,
-              "read_at": receipt.read_at.isoformat() if receipt.read_at else None}
+              "read_at": receipt.read_at.isoformat() if receipt.read_at else None,
+              "receipt_summary": summary}
     await publish_event(conversation_id, {"type": "message:delivered", "data": result})
     return result
 
@@ -270,9 +340,10 @@ async def acknowledge_read(conversation_id: int, payload: ReadRequest,
             changed.append(message.id)
     db.commit()
     if changed:
+        receipts = [{"message_id": str(message_id), "receipt_summary": _receipt_summary(db, message_id)} for message_id in changed]
         await publish_event(conversation_id, {"type": "message:read", "data": {
             "message_ids": [str(message_id) for message_id in changed],
-            "recipient_id": str(current_user.id), "read_at": now.isoformat()}})
+            "recipient_id": str(current_user.id), "read_at": now.isoformat(), "receipts": receipts}})
         await publish_event(conversation_id, {"type": "conversation:unread_updated", "data": {"conversation_id": str(conversation_id)}})
     return {"conversation_id": str(conversation_id), "through_message_id": str(payload.message_id),
             "read_message_ids": [str(message_id) for message_id in changed], "read_at": now.isoformat()}
@@ -373,7 +444,7 @@ async def chat_socket(websocket: WebSocket, conversation_id: int) -> None:
         db.close()
         return
 
-    await manager.connect(conversation_id, websocket)
+    await manager.connect(conversation_id, websocket, user.id)
     try:
         while True:
             raw = await websocket.receive_text()
@@ -446,7 +517,8 @@ async def chat_socket(websocket: WebSocket, conversation_id: int) -> None:
                     db.rollback()
                     await websocket.send_json({"type": "error", "detail": "Message could not be saved"})
                     continue
-            await manager.broadcast(conversation_id, {"type": "message", "data": message_data(message)})
+            summary = _receipt_summary(db, message.id)
+            await manager.broadcast(conversation_id, {"type": "message", "data": message_data(message, _aggregate_receipt_status(summary), summary)})
     except WebSocketDisconnect:
         pass
     finally:

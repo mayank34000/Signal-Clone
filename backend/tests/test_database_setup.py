@@ -155,6 +155,11 @@ class DatabaseSetupTests(unittest.TestCase):
             self.assertTrue(report.created_unique_index)
 
             with target_engine.connect() as connection:
+                upgraded_columns = {
+                    column["name"] for column in inspect(connection).get_columns("conversations")
+                }
+                self.assertIn("description", upgraded_columns)
+                self.assertIn("avatar_url", upgraded_columns)
                 keyed_rows = connection.execute(
                     text(
                         "SELECT id, direct_user_low_id, direct_user_high_id "

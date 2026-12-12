@@ -54,6 +54,8 @@ def make_member_response(
         avatar_url=user.avatar_url,
         role=membership.role,
         joined_at=membership.joined_at,
+        left_at=membership.left_at,
+        active=membership.left_at is None,
     )
 
 
@@ -80,6 +82,9 @@ def make_conversation_response(
         id=conversation.id,
         conversation_type=conversation.conversation_type,
         group_name=conversation.group_name,
+        description=conversation.description,
+        avatar_url=conversation.avatar_url,
+        created_by=conversation.creator_id,
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
         member_count=len(members),

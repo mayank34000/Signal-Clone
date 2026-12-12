@@ -7,23 +7,32 @@ import { ChatPanel } from "@/components/chat/chat-panel";
 import type { MockMessage } from "@/components/chat/types";
 import { ConversationList } from "@/components/conversations/conversation-list";
 import type { MessengerConversation } from "@/components/conversations/types";
+import { GroupDetailsPanel } from "@/components/groups/group-details-panel";
 import {
   acknowledgeDelivered,
   acknowledgeRead,
   addContact as addContactRequest,
+  addGroupMember,
+  createGroup,
   createDirectConversation,
   getContacts,
   getConversation,
   getConversationMembers,
   getConversations,
   getConversationMessages,
+  getGroup,
   getUnreadCounts,
+  removeGroupMember,
   sendConversationMessage,
   sendTypingActivity,
+  updateGroup,
+  updateGroupMemberRole,
   removeContact as removeContactRequest,
   type Contact,
   type Conversation,
   type ConversationMember,
+  type GroupCreatePayload,
+  type GroupResponse,
   type RealtimeEvent,
 } from "@/lib/messenger-api";
 import type { MessageResponse } from "@/lib/messenger-api";
@@ -103,6 +112,10 @@ function toMessengerConversation(
     dateTime: conversation.updated_at,
     memberCount: conversation.member_count,
     memberNames: members.map((member) => member.display_name),
+    memberProfiles: members.map((member) => ({ userId: String(member.user_id), displayName: member.display_name, role: member.role })),
+    description: conversation.description ?? null,
+    avatarUrl: conversation.avatar_url ?? null,
+    createdBy: conversation.created_by ?? null,
     unreadCount: 0,
   };
 }
@@ -139,6 +152,7 @@ function toChatMessage(message: MessageResponse): MockMessage {
     createdAt: message.created_at,
     clientMessageId: message.client_message_id ?? undefined,
     deliveryState: message.receipt_status ?? undefined,
+    receiptSummary: message.receipt_summary ?? undefined,
   };
 }
 
@@ -152,8 +166,10 @@ export function AppShell() {
   const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [messages, setMessages] = useState<MockMessage[]>([]);
-  const [typingUserId, setTypingUserId] = useState<string | null>(null);
-  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [typingUserIds, setTypingUserIds] = useState<string[]>([]);
+  const typingTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const [groupDetails, setGroupDetails] = useState<GroupResponse | null>(null);
+  const [groupDetailsOpen, setGroupDetailsOpen] = useState(false);
   const readAckRef = useRef(new Set<string>());
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -194,6 +210,16 @@ export function AppShell() {
     }).catch(() => undefined);
   }, []);
 
+  const refreshGroupState = useCallback(async (groupId: number) => {
+    const [group, conversation, members] = await Promise.all([
+      getGroup(groupId), getConversation(groupId), getConversationMembers(groupId),
+    ]);
+    setGroupDetails((current) => current?.id === groupId ? group : current);
+    setConversations((current) => current.map((item) => item.backendId === groupId
+      ? { ...toMessengerConversation(conversation, item.preview, members), unreadCount: item.unreadCount }
+      : item));
+  }, []);
+
   const handleRealtimeEvent = useCallback((event: RealtimeEvent | { type: "message"; data: MessageResponse }) => {
     if (event.type === "message:new" || event.type === "message") {
       const message = event.data as unknown as MessageResponse;
@@ -203,22 +229,48 @@ export function AppShell() {
     } else if (event.type === "message:delivered") {
       const data = event.data as { message_id?: string; status?: string };
       if (data.message_id) setMessages((current) => current.map((message) => message.id === data.message_id
-        ? { ...message, deliveryState: data.status === "read" ? "read" : "delivered" }
+        ? { ...message, deliveryState: data.status === "read" ? "read" : "delivered",
+            receiptSummary: (event.data as { receipt_summary?: MockMessage["receiptSummary"] }).receipt_summary ?? message.receiptSummary }
         : message));
     } else if (event.type === "message:read") {
       const data = event.data as { message_ids?: string[] };
       const ids = new Set(data.message_ids ?? []);
-      setMessages((current) => current.map((message) => ids.has(message.id) ? { ...message, deliveryState: "read" } : message));
+      const summaries = new Map(((event.data as { receipts?: { message_id: string; receipt_summary: NonNullable<MockMessage["receiptSummary"]> }[] }).receipts ?? []).map((item) => [item.message_id, item.receipt_summary]));
+      setMessages((current) => current.map((message) => ids.has(message.id) ? { ...message, deliveryState: "read", receiptSummary: summaries.get(message.id) ?? message.receiptSummary } : message));
     } else if (event.type === "typing:start" || event.type === "typing:stop") {
       const data = event.data as { user_id?: string };
       if (data.user_id && data.user_id !== currentUserId) {
-        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
-        setTypingUserId(event.type === "typing:start" ? data.user_id : null);
-        if (event.type === "typing:start") typingTimerRef.current = setTimeout(() => setTypingUserId(null), 2500);
+        const previousTimer = typingTimersRef.current.get(data.user_id);
+        if (previousTimer) clearTimeout(previousTimer);
+        if (event.type === "typing:start") {
+          setTypingUserIds((current) => current.includes(data.user_id!) ? current : [...current, data.user_id!]);
+          typingTimersRef.current.set(data.user_id, setTimeout(() => {
+            setTypingUserIds((current) => current.filter((userId) => userId !== data.user_id));
+            typingTimersRef.current.delete(data.user_id!);
+          }, 2500));
+        } else {
+          setTypingUserIds((current) => current.filter((userId) => userId !== data.user_id));
+          typingTimersRef.current.delete(data.user_id);
+        }
       }
     }
+    if (event.type === "conversation:added") setReloadKey((current) => current + 1);
+    if (event.type === "conversation:removed") {
+      const conversationId = String((event.data as { conversation_id?: string }).conversation_id ?? "");
+      setReloadKey((current) => current + 1);
+      if (conversationId && conversationId === selectedConversationId) {
+        setSelectedConversationId(null);
+        setGroupDetails(null);
+        setGroupDetailsOpen(false);
+        setMobileView("conversations");
+      }
+    }
+    if (event.type === "conversation:group_updated" || event.type === "conversation:members_updated") {
+      const conversationId = Number((event.data as { conversation_id?: string }).conversation_id);
+      if (Number.isSafeInteger(conversationId)) void refreshGroupState(conversationId).catch(() => undefined);
+    }
     if (event.type === "message:new" || event.type === "message" || event.type === "conversation:unread_updated" || event.type === "message:read") refreshUnreadCounts();
-  }, [currentUserId, refreshUnreadCounts]);
+  }, [currentUserId, refreshGroupState, refreshUnreadCounts, selectedConversationId]);
 
   const syncSelectedConversation = useCallback(() => {
     if (!selectedConversation) return;
@@ -230,11 +282,13 @@ export function AppShell() {
   const handleRealtimeReconnect = useCallback(() => {
     syncSelectedConversation();
     refreshUnreadCounts();
+    setReloadKey((current) => current + 1);
   }, [refreshUnreadCounts, syncSelectedConversation]);
 
   const { status: connectionStatus } = useChatSocket(
     selectedConversationBackendId,
     conversations.map((conversation) => conversation.backendId),
+    currentUserId,
     applyServerMessage,
     handleRealtimeEvent,
     handleRealtimeReconnect,
@@ -244,11 +298,27 @@ export function AppShell() {
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_REALTIME_PROVIDER === "ably") return;
     const interval = setInterval(() => {
-      if (document.visibilityState === "visible") refreshUnreadCounts();
-    }, 5000);
+      if (document.visibilityState !== "visible") return;
+      refreshUnreadCounts();
+      getConversations().then((items) => setConversations((current) => {
+        const previousById = new Map(current.map((item) => [item.backendId, item]));
+        return sortConversations(items.map((item) => {
+          const previous = previousById.get(item.id);
+          const fresh = toMessengerConversation(item, previous?.preview ?? "");
+          return previous ? {
+            ...fresh,
+            memberNames: previous.memberNames,
+            memberProfiles: previous.memberProfiles,
+            description: fresh.description,
+            avatarUrl: fresh.avatarUrl,
+            unreadCount: previous.unreadCount,
+          } : fresh;
+        }));
+      })).catch(() => undefined);
+    }, 15000);
     return () => clearInterval(interval);
   }, [refreshUnreadCounts]);
-  useEffect(() => () => { if (typingTimerRef.current) clearTimeout(typingTimerRef.current); }, []);
+  useEffect(() => () => { typingTimersRef.current.forEach((timer) => clearTimeout(timer)); }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -331,6 +401,18 @@ export function AppShell() {
     await handleSelectConversation(conversation);
   }
 
+  async function handleCreateGroup(payload: GroupCreatePayload) {
+    return createGroup(payload);
+  }
+
+  async function handleGroupCreated(group: GroupResponse) {
+    const details = await getConversation(group.id);
+    const members = await getConversationMembers(group.id);
+    const conversation = toMessengerConversation(details, "", members);
+    setConversations((current) => sortConversations([conversation, ...current.filter((item) => item.id !== conversation.id)]));
+    await handleSelectConversation(conversation);
+  }
+
   async function handleSelectConversation(
     conversation: MessengerConversation,
   ) {
@@ -338,17 +420,21 @@ export function AppShell() {
     const controller = new AbortController();
     detailRequestRef.current = controller;
     setSelectedConversationId(conversation.id);
+    setGroupDetails(null);
+    setGroupDetailsOpen(false);
     setMobileView("chat");
     setSelectedConversationLoading(true);
     setSelectedConversationError(null);
 
     try {
-      const [details, members, history] = await Promise.all([
+      const [details, members, history, group] = await Promise.all([
         getConversation(conversation.backendId, controller.signal),
         getConversationMembers(conversation.backendId, controller.signal),
         getConversationMessages(conversation.backendId, controller.signal),
+        conversation.conversationType === "group" ? getGroup(conversation.backendId, controller.signal) : Promise.resolve(null),
       ]);
       if (controller.signal.aborted) return;
+      setGroupDetails(group);
 
       const updatedConversation = toMessengerConversation(
         details,
@@ -429,6 +515,45 @@ export function AppShell() {
     acknowledgeRead(selectedConversationBackendId, messageId).then(() => refreshUnreadCounts()).catch(() => readAckRef.current.delete(messageId));
   }, [currentUserId, refreshUnreadCounts, selectedConversationBackendId]);
 
+  const handleUpdateGroup = async (values: { name: string; description: string; avatar_url: string }) => {
+    if (!selectedConversationBackendId) return;
+    const updated = await updateGroup(selectedConversationBackendId, {
+      name: values.name,
+      description: values.description || null,
+      avatar_url: values.avatar_url || null,
+    });
+    setGroupDetails(updated);
+    await refreshGroupState(selectedConversationBackendId);
+  };
+
+  const handleAddGroupMember = async (userId: number) => {
+    if (!selectedConversationBackendId) return;
+    await addGroupMember(selectedConversationBackendId, userId);
+    await refreshGroupState(selectedConversationBackendId);
+  };
+
+  const handleRemoveGroupMember = async (userId: number) => {
+    if (!selectedConversationBackendId) return;
+    await removeGroupMember(selectedConversationBackendId, userId);
+    await refreshGroupState(selectedConversationBackendId);
+  };
+
+  const handleChangeGroupRole = async (userId: number, role: "admin" | "member") => {
+    if (!selectedConversationBackendId) return;
+    await updateGroupMemberRole(selectedConversationBackendId, userId, role);
+    await refreshGroupState(selectedConversationBackendId);
+  };
+
+  const handleLeaveGroup = async () => {
+    if (!selectedConversationBackendId || !currentUserId) return;
+    await removeGroupMember(selectedConversationBackendId, Number(currentUserId));
+    setGroupDetails(null);
+    setGroupDetailsOpen(false);
+    setSelectedConversationId(null);
+    setMobileView("conversations");
+    setReloadKey((current) => current + 1);
+  };
+
   return (
     <div className="flex h-dvh min-h-0 w-full min-w-0 overflow-hidden bg-[#10171d] text-[#e7edf2]">
       <aside
@@ -448,6 +573,8 @@ export function AppShell() {
           onAddContact={handleAddContact}
           onRemoveContact={handleRemoveContact}
           onStartConversation={handleStartConversation}
+          onCreateGroup={handleCreateGroup}
+          onGroupCreated={handleGroupCreated}
           onLogout={logout}
         />
       </aside>
@@ -463,12 +590,27 @@ export function AppShell() {
           onSendMessage={handleSendMessage}
           currentUserId={currentUserId}
           connectionStatus={connectionStatus}
-          typing={typingUserId !== null}
+          typing={typingUserIds.length > 0}
+          typingNames={typingUserIds.map((userId) => selectedConversation?.memberProfiles.find((member) => member.userId === userId)?.displayName ?? "A member")}
           onTyping={handleTyping}
           onReadMessage={handleReadMessage}
+          onOpenGroupDetails={() => setGroupDetailsOpen(true)}
           onBack={() => setMobileView("conversations")}
         />
       </main>
+      {groupDetailsOpen && groupDetails && selectedConversation ? (
+        <GroupDetailsPanel
+          group={groupDetails}
+          contacts={contacts}
+          currentUserId={currentUserId}
+          onUpdate={handleUpdateGroup}
+          onAddMember={handleAddGroupMember}
+          onRemoveMember={handleRemoveGroupMember}
+          onChangeRole={handleChangeGroupRole}
+          onLeave={handleLeaveGroup}
+          onClose={() => setGroupDetailsOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

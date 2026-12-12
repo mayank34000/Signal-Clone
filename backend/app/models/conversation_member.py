@@ -26,6 +26,7 @@ class ConversationMember(Base):
             name="ck_conversation_members_role",
         ),
         Index("ix_conversation_members_user_id", "user_id"),
+        Index("ix_conversation_members_conversation_left_at", "conversation_id", "left_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

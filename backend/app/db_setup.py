@@ -149,7 +149,17 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
         from app.models.message_receipt import MessageReceipt
 
         with target_engine.begin() as connection:
+            connection.exec_driver_sql(
+                "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS description VARCHAR(500)"
+            )
+            connection.exec_driver_sql(
+                "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(2048)"
+            )
             MessageReceipt.__table__.create(connection, checkfirst=True)
+            connection.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_conversation_members_conversation_left_at "
+                "ON conversation_members (conversation_id, left_at)"
+            )
             connection.exec_driver_sql(
                 "INSERT INTO message_receipts (message_id, recipient_id, status, sent_at) "
                 "SELECT m.id, cm.user_id, 'sent', CURRENT_TIMESTAMP "
@@ -223,10 +233,25 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
                         "ON messages (conversation_id, sender_id, client_message_id)"
                     )
 
+            member_indexes = {index["name"] for index in inspect(connection).get_indexes("conversation_members")}
+            if "ix_conversation_members_conversation_left_at" not in member_indexes:
+                connection.exec_driver_sql(
+                    "CREATE INDEX ix_conversation_members_conversation_left_at "
+                    "ON conversation_members (conversation_id, left_at)"
+                )
+
             columns = {
                 column["name"]
                 for column in inspect(connection).get_columns("conversations")
             }
+            if "description" not in columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE conversations ADD COLUMN description VARCHAR(500)"
+                )
+            if "avatar_url" not in columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE conversations ADD COLUMN avatar_url VARCHAR(2048)"
+                )
             for column_name in PAIR_COLUMNS:
                 if column_name not in columns:
                     connection.exec_driver_sql(

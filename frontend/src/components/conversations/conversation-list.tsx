@@ -1,6 +1,8 @@
 import { ContactManager } from "@/components/contacts/contact-manager";
 import type { Contact } from "@/lib/messenger-api";
 import type { MessengerConversation } from "@/components/conversations/types";
+import { GroupCreator } from "@/components/groups/group-creator";
+import type { GroupCreatePayload, GroupResponse } from "@/lib/messenger-api";
 
 type ConversationListProps = {
   conversations: MessengerConversation[];
@@ -16,6 +18,8 @@ type ConversationListProps = {
   onRemoveContact: (contactId: number) => Promise<void>;
   onStartConversation: (contact: Contact) => Promise<void>;
   onLogout: () => void;
+  onCreateGroup: (payload: GroupCreatePayload) => Promise<GroupResponse>;
+  onGroupCreated: (group: GroupResponse) => void;
 };
 
 export function ConversationList({
@@ -32,6 +36,8 @@ export function ConversationList({
   onRemoveContact,
   onStartConversation,
   onLogout,
+  onCreateGroup,
+  onGroupCreated,
 }: ConversationListProps) {
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="inbox-title">
@@ -76,7 +82,10 @@ export function ConversationList({
         <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8e9da8]">
           Recent
         </h2>
-        <span className="text-xs text-[#70808c]">{conversations.length}</span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-[#70808c]">{conversations.length}</span>
+          <GroupCreator contacts={contacts} onCreate={onCreateGroup} onCreated={onGroupCreated} />
+        </div>
       </div>
 
       {isLoading ? (
@@ -119,15 +128,17 @@ export function ConversationList({
               >
                 <div
                   aria-hidden="true"
-                  className={`flex size-12 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${conversation.avatarColor}`}
+                  className={`flex size-12 shrink-0 items-center justify-center rounded-full bg-cover bg-center text-sm font-semibold text-white ${conversation.avatarColor}`}
+                  style={conversation.avatarUrl ? { backgroundImage: `url(${JSON.stringify(conversation.avatarUrl)})` } : undefined}
                 >
-                  {conversation.initials}
+                  {!conversation.avatarUrl ? conversation.initials : null}
                 </div>
                 <div className="min-w-0 flex-1 py-1">
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="truncate text-sm font-semibold text-[#e7edf2]">
                       {conversation.name}
                     </h3>
+                    {conversation.conversationType === "group" ? <span className="shrink-0 rounded-full border border-[#394a56] px-1.5 py-0.5 text-[8px] font-medium uppercase tracking-wide text-[#8fa4b4]">Group</span> : null}
                     <time
                       dateTime={conversation.dateTime}
                       className="shrink-0 text-[11px] text-[#84939e]"

@@ -158,6 +158,7 @@ class MessageActivityTests(unittest.TestCase):
             claims = jwt.decode(token, b"unit-test-ably-secret-for-hmac-tests", algorithms=["HS256"], options={"verify_exp": False})
             self.assertEqual(claims["x-ably-clientId"], str(self.bob_id))
             self.assertEqual(json.loads(claims["x-ably-capability"]), {
+                f"user:{self.bob_id}:inbox": ["subscribe"],
                 f"conversation:{self.conversation_id}": ["subscribe"],
                 f"conversation:{self.conversation_id}:activity": ["subscribe"],
             })

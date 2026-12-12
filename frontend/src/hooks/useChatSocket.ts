@@ -12,6 +12,7 @@ type ChatEvent = RealtimeEvent | { type: "message"; data: MessageResponse };
 export function useChatSocket(
   conversationId: number | null,
   conversationIds: number[],
+  userId: string | null,
   onMessage: (message: MessageResponse) => void,
   onEvent: (event: ChatEvent) => void,
   onReconnect: () => void,
@@ -29,7 +30,7 @@ export function useChatSocket(
 
   useEffect(() => {
     const isAbly = process.env.NEXT_PUBLIC_REALTIME_PROVIDER === "ably";
-    if ((!conversationId && (!isAbly || !conversationIdsKey)) || !getAccessTokenSnapshot()) return;
+    if ((!conversationId && !isAbly) || (isAbly && !userId) || !getAccessTokenSnapshot()) return;
     let stopped = false;
     let attempts = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -57,14 +58,17 @@ export function useChatSocket(
         },
       });
       const currentRealtime = realtime;
-      const subscribedChannels = conversationIdsKey.split(",").filter(Boolean).flatMap((id) => [
+      const subscribedChannels = [
+        ...(userId ? [realtime.channels.get(`user:${userId}:inbox`)] : []),
+        ...conversationIdsKey.split(",").filter(Boolean).flatMap((id) => [
         realtime!.channels.get(`conversation:${id}`),
         realtime!.channels.get(`conversation:${id}:activity`),
-      ]);
+        ]),
+      ];
       for (const currentChannel of subscribedChannels) {
         currentChannel.subscribe((message) => {
           const name = message.name ?? "";
-          if (name.startsWith("message:") || name.startsWith("typing:") || name === "conversation:unread_updated") {
+          if (name.startsWith("message:") || name.startsWith("typing:") || name.startsWith("conversation:")) {
             const event = { type: name as RealtimeEvent["type"], data: (message.data ?? {}) as Record<string, unknown> };
             if (name === "message:new") callbacksRef.current.onMessage(event.data as unknown as MessageResponse);
             callbacksRef.current.onEvent(event);
@@ -123,7 +127,7 @@ export function useChatSocket(
     };
     connect();
     return () => { stopped = true; if (retryTimer) clearTimeout(retryTimer); socket?.close(1000, "Conversation changed"); };
-  }, [conversationId, conversationIdsKey, revision]);
+  }, [conversationId, conversationIdsKey, revision, userId]);
 
   return { status: conversationId ? status : "disconnected" };
 }

@@ -10,5 +10,9 @@ export type MessengerConversation = {
   dateTime: string;
   memberCount: number;
   memberNames: string[];
+  memberProfiles: { userId: string; displayName: string; role: string }[];
+  description?: string | null;
+  avatarUrl?: string | null;
+  createdBy?: number | null;
   unreadCount: number;
 };

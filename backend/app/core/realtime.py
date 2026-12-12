@@ -45,8 +45,11 @@ def issue_channels_token(user_id: int, conversation_ids: list[int]) -> str:
     now = int(time.time())
     capability = {
         channel: ["subscribe"]
-        for conversation_id in sorted(set(conversation_ids))
-        for channel in (f"conversation:{conversation_id}", f"conversation:{conversation_id}:activity")
+        for channel in [f"user:{user_id}:inbox", *[
+            channel
+            for conversation_id in sorted(set(conversation_ids))
+            for channel in (f"conversation:{conversation_id}", f"conversation:{conversation_id}:activity")
+        ]]
     }
     return jwt.encode(
         {
@@ -100,4 +103,39 @@ async def publish_event(conversation_id: int, event: dict[str, Any], *, ephemera
     from app.api.messages import manager
 
     await manager.broadcast(conversation_id, event)
+
+
+async def publish_user_event(user_id: int, event: dict[str, Any]) -> None:
+    if provider_name() != "ably":
+        return
+    try:
+        await asyncio.to_thread(_ably_publish, f"user:{user_id}:inbox", event)
+    except (RuntimeError, urllib.error.URLError, TimeoutError):
+        logger.warning("Realtime inbox publication failed; client can resynchronize from the API")
+
+
+def _revoke_ably_client_tokens(user_id: int) -> None:
+    key = os.getenv("ABLY_API_KEY", "")
+    key_name, _ = ably_key_parts()
+    request = urllib.request.Request(
+        f"https://rest.ably.io/keys/{urllib.parse.quote(key_name, safe='')}/revokeTokens",
+        data=json.dumps({"targets": [f"clientId:{user_id}"]}).encode(),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    request.add_header("Authorization", f"Basic {base64.b64encode(key.encode()).decode()}")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            if response.status >= 300:
+                raise RuntimeError("Ably token revocation failed")
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError("Ably token revocation failed") from exc
+
+
+async def revoke_ably_client_tokens(user_id: int) -> None:
+    try:
+        await asyncio.to_thread(_revoke_ably_client_tokens, user_id)
+    except (RuntimeError, HTTPException):
+        logger.error("Could not revoke realtime tokens after group membership removal")
+        raise RuntimeError("Ably token revocation failed") from None
 

@@ -28,6 +28,9 @@ export type Conversation = {
   id: number;
   conversation_type: "direct" | "group";
   group_name: string | null;
+  description?: string | null;
+  avatar_url?: string | null;
+  created_by?: number | null;
   created_at: string;
   updated_at: string;
   member_count: number;
@@ -37,6 +40,33 @@ export type Conversation = {
 export type ConversationMember = ConversationParticipant & {
   role: string;
   joined_at: string;
+  left_at?: string | null;
+  active?: boolean;
+};
+
+export type GroupResponse = {
+  id: number;
+  name: string;
+  description: string | null;
+  avatar_url: string | null;
+  created_by: number;
+  created_at: string;
+  updated_at: string;
+  member_count: number;
+  members: (ConversationMember & { active: boolean; left_at: string | null })[];
+};
+
+export type GroupCreatePayload = {
+  name: string;
+  description?: string;
+  avatar_url?: string;
+  member_ids: number[];
+};
+
+export type MessageReceiptSummary = {
+  recipient_count: number;
+  delivered_count: number;
+  read_count: number;
 };
 
 export type MessageResponse = {
@@ -47,10 +77,11 @@ export type MessageResponse = {
   created_at: string;
   client_message_id: string | null;
   receipt_status?: "sent" | "delivered" | "read" | null;
+  receipt_summary?: MessageReceiptSummary | null;
 };
 
 export type RealtimeEvent = {
-  type: "message:new" | "message:delivered" | "message:read" | "typing:start" | "typing:stop" | "conversation:unread_updated";
+  type: "message:new" | "message:delivered" | "message:read" | "typing:start" | "typing:stop" | "conversation:unread_updated" | "conversation:group_updated" | "conversation:members_updated" | "conversation:added" | "conversation:removed";
   data: Record<string, unknown>;
 };
 
@@ -148,4 +179,28 @@ export function getUnreadCounts(signal?: AbortSignal) {
   return apiRequest<{ conversations: { conversation_id: string; unread_count: number }[]; total_unread: number }>(
     "/api/conversations/unread-counts", { signal },
   );
+}
+
+export function createGroup(payload: GroupCreatePayload) {
+  return apiRequest<GroupResponse>("/api/groups", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function getGroup(groupId: number, signal?: AbortSignal) {
+  return apiRequest<GroupResponse>(`/api/groups/${groupId}`, { signal });
+}
+
+export function updateGroup(groupId: number, payload: { name?: string; description?: string | null; avatar_url?: string | null }) {
+  return apiRequest<GroupResponse>(`/api/groups/${groupId}`, { method: "PATCH", body: JSON.stringify(payload) });
+}
+
+export function addGroupMember(groupId: number, userId: number) {
+  return apiRequest<ConversationMember>(`/api/groups/${groupId}/members`, { method: "POST", body: JSON.stringify({ user_id: userId }) });
+}
+
+export function removeGroupMember(groupId: number, userId: number) {
+  return apiRequest<void>(`/api/groups/${groupId}/members/${userId}`, { method: "DELETE" });
+}
+
+export function updateGroupMemberRole(groupId: number, userId: number, role: "admin" | "member") {
+  return apiRequest<ConversationMember>(`/api/groups/${groupId}/members/${userId}/role`, { method: "PATCH", body: JSON.stringify({ role }) });
 }

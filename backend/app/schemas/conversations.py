@@ -20,12 +20,17 @@ class ConversationParticipantResponse(BaseModel):
 class ConversationMemberResponse(ConversationParticipantResponse):
     role: str
     joined_at: datetime
+    left_at: datetime | None = None
+    active: bool = True
 
 
 class ConversationResponse(BaseModel):
     id: int
     conversation_type: Literal["direct", "group"]
     group_name: str | None
+    description: str | None = None
+    avatar_url: str | None = None
+    created_by: int | None = None
     created_at: datetime
     updated_at: datetime
     member_count: int

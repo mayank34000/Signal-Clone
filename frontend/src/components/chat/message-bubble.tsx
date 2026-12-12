@@ -5,6 +5,7 @@ type MessageBubbleProps = {
   isSent: boolean;
   senderName?: string;
   timeLabel: string;
+  isGroup?: boolean;
 };
 
 export function MessageBubble({
@@ -12,6 +13,7 @@ export function MessageBubble({
   isSent,
   senderName,
   timeLabel,
+  isGroup = false,
 }: MessageBubbleProps) {
   const hasValidTimestamp = Number.isFinite(Date.parse(message.createdAt));
 
@@ -48,7 +50,7 @@ export function MessageBubble({
       </time>
       {isSent && message.deliveryState ? (
         <span aria-label={`Message ${message.deliveryState}`} className={`px-1 text-[10px] ${message.deliveryState === "read" ? "text-[#84b7ff]" : "text-[#aeb9c2]"}`}>
-          {message.deliveryState === "pending" ? "Sending…" : message.deliveryState === "failed" ? "Not sent · please try again" : message.deliveryState === "sent" ? "✓ Sent" : message.deliveryState === "delivered" ? "✓✓ Delivered" : "✓✓ Read"}
+          {message.deliveryState === "pending" ? "Sending…" : message.deliveryState === "failed" ? "Not sent · please try again" : isGroup && message.receiptSummary ? message.receiptSummary.read_count > 0 ? `✓✓ Read by ${message.receiptSummary.read_count} of ${message.receiptSummary.recipient_count}` : message.receiptSummary.delivered_count > 0 ? `✓✓ Delivered to ${message.receiptSummary.delivered_count} of ${message.receiptSummary.recipient_count}` : "✓ Sent" : message.deliveryState === "sent" ? "✓ Sent" : message.deliveryState === "delivered" ? "✓✓ Delivered" : "✓✓ Read"}
         </span>
       ) : null}
     </li>

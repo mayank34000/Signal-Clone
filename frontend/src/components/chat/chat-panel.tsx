@@ -63,6 +63,10 @@ function formatMessageTime(timestamp: number, isHydrated: boolean) {
   }).format(new Date(timestamp));
 }
 
+function conversationAvatarStyle(url?: string | null): React.CSSProperties | undefined {
+  return url ? { backgroundImage: `url(${JSON.stringify(url)})` } : undefined;
+}
+
 function groupMessagesByDate(messages: MockMessage[], isHydrated: boolean) {
   const sortedMessages: SortedMessage[] = messages
     .map((message, originalIndex) => {
@@ -135,8 +139,10 @@ type ChatPanelProps = {
   currentUserId: string | null;
   connectionStatus: ChatConnectionStatus;
   typing: boolean;
+  typingNames: string[];
   onTyping: (active: boolean) => void;
   onReadMessage: (messageId: string) => void;
+  onOpenGroupDetails: () => void;
 };
 
 export function ChatPanel({
@@ -149,8 +155,10 @@ export function ChatPanel({
   currentUserId,
   connectionStatus,
   typing,
+  typingNames,
   onTyping,
   onReadMessage,
+  onOpenGroupDetails,
 }: ChatPanelProps) {
   const isHydrated = useSyncExternalStore(
     subscribe,
@@ -285,24 +293,24 @@ export function ChatPanel({
           </button>
           <div
             aria-hidden="true"
-            className={`flex size-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${conversation.avatarColor}`}
+            className={`flex size-11 shrink-0 items-center justify-center rounded-full bg-cover bg-center text-sm font-semibold text-white ${conversation.avatarColor}`}
+            style={conversationAvatarStyle(conversation.avatarUrl)}
           >
-            {conversation.initials}
+            {!conversation.avatarUrl ? conversation.initials : null}
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-sm font-semibold text-[#e7edf2]">
               {conversation.name}
             </h1>
             <p className="truncate text-xs text-[#91a0ab]">
-              {typing ? <span aria-live="polite">{conversation.name} is typing<span className="animate-pulse">…</span></span> : isGroupConversation
+              {typing ? <span aria-live="polite">{typingNames.length > 2 ? `${typingNames.slice(0, 2).join(", ")} and others are typing` : typingNames.length === 2 ? `${typingNames[0]} and ${typingNames[1]} are typing` : `${typingNames[0] ?? conversation.name} is typing`}<span className="animate-pulse">…</span></span> : isGroupConversation
                 ? `${conversation.memberCount} members${
-                    conversation.memberNames.length > 0
-                      ? ` · ${conversation.memberNames.join(", ")}`
-                      : ""
+                    conversation.memberNames.length > 0 ? ` · ${conversation.memberNames.slice(0, 3).join(", ")}` : ""
                   }`
                 : "Direct conversation"} · {connectionStatus[0].toUpperCase() + connectionStatus.slice(1)}
             </p>
           </div>
+          {isGroupConversation ? <button type="button" onClick={onOpenGroupDetails} className="ml-auto shrink-0 rounded-lg border border-[#34424c] px-3 py-2 text-xs text-[#c1d2df] hover:bg-[#263543]">Group details</button> : null}
         </header>
 
         <ol
@@ -321,7 +329,7 @@ export function ChatPanel({
               {group.messages.map(({ message, timestamp }) => {
                 const isSent = message.senderId === currentUserId;
                 const senderName = isGroupConversation
-                  ? (groupSenderNames[message.senderId] ?? "Participant")
+                  ? (conversation.memberProfiles.find((member) => member.userId === message.senderId)?.displayName ?? groupSenderNames[message.senderId] ?? "Participant")
                   : undefined;
 
                 return (
@@ -329,6 +337,7 @@ export function ChatPanel({
                     key={message.id}
                     message={message}
                     isSent={isSent}
+                    isGroup={isGroupConversation}
                     senderName={senderName}
                     timeLabel={
                       timestamp === null

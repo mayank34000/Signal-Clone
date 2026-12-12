@@ -52,6 +52,8 @@ class Conversation(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     conversation_type: Mapped[str] = mapped_column(String(20), nullable=False)
     group_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     creator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     direct_user_low_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
