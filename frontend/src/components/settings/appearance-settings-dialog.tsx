@@ -9,7 +9,6 @@ const choices: { value: ThemePreference; label: string; note: string }[] = [
 ];
 
 export function AppearanceSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { theme, setTheme } = useAppearance();
   if (!open) return null;
 
   return (
@@ -22,17 +21,25 @@ export function AppearanceSettingsDialog({ open, onClose }: { open: boolean; onC
           </div>
           <button type="button" aria-label="Close appearance settings" onClick={onClose} className="rounded-lg px-2 py-1 text-[#9caab4] hover:bg-[#263543]">✕</button>
         </header>
-        <fieldset className="space-y-2">
-          <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#8e9da8]">Theme</legend>
-          {choices.map((choice) => (
-            <label key={choice.value} className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 ${theme === choice.value ? "border-[#5688ef] bg-[#263543]" : "border-[#34424c] hover:bg-[#202b34]"}`}>
-              <input type="radio" name="theme" value={choice.value} checked={theme === choice.value} onChange={() => setTheme(choice.value)} className="accent-[#3a76f0]" />
-              <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{choice.label}</span><span className="mt-0.5 block text-xs text-[#98a6b0]">{choice.note}</span></span>
-            </label>
-          ))}
-        </fieldset>
+        <AppearanceSettingsContent />
         <p className="mt-4 text-[11px] text-[#84939e]">Your appearance preference is stored locally in this browser.</p>
       </section>
     </div>
+  );
+}
+
+export function AppearanceSettingsContent() {
+  const { theme, setTheme } = useAppearance();
+
+  return (
+    <fieldset className="space-y-2">
+      <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#8e9da8]">Theme</legend>
+      {choices.map((choice) => (
+        <label key={choice.value} className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 ${theme === choice.value ? "border-[#5688ef] bg-[#263543]" : "border-[#34424c] hover:bg-[#202b34]"}`}>
+          <input type="radio" name="theme" value={choice.value} checked={theme === choice.value} onChange={() => setTheme(choice.value)} className="accent-[#3a76f0]" />
+          <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{choice.label}</span><span className="mt-0.5 block text-xs text-[#98a6b0]">{choice.note}</span></span>
+        </label>
+      ))}
+    </fieldset>
   );
 }

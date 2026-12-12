@@ -3,6 +3,7 @@ import type { Contact } from "@/lib/messenger-api";
 import type { MessengerConversation } from "@/components/conversations/types";
 import { GroupCreator } from "@/components/groups/group-creator";
 import type { GroupCreatePayload, GroupResponse } from "@/lib/messenger-api";
+import { ComingSoonBadge, FeatureIcon } from "@/components/settings/feature-placeholders";
 
 type ConversationListProps = {
   conversations: MessengerConversation[];
@@ -19,6 +20,7 @@ type ConversationListProps = {
   onStartConversation: (contact: Contact) => Promise<void>;
   onLogout: () => void;
   onOpenSettings: () => void;
+  onOpenStories: () => void;
   onCreateGroup: (payload: GroupCreatePayload) => Promise<GroupResponse>;
   onGroupCreated: (group: GroupResponse) => void;
 };
@@ -38,6 +40,7 @@ export function ConversationList({
   onStartConversation,
   onLogout,
   onOpenSettings,
+  onOpenStories,
   onCreateGroup,
   onGroupCreated,
 }: ConversationListProps) {
@@ -76,6 +79,14 @@ export function ConversationList({
           </button>
         </div>
       </header>
+
+      <div className="px-4 pb-4">
+        <button type="button" onClick={onOpenStories} className="flex w-full items-center gap-3 rounded-2xl border border-[#2e3c46] bg-[#18222a] p-3 text-left transition hover:border-[#49617a] hover:bg-[#1d2a34] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6b95ed]">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#243443] text-[#b9d3e9]"><FeatureIcon name="stories" /></span>
+          <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-[#e7edf2]">Stories</span><span className="mt-0.5 block truncate text-[11px] text-[#91a0ab]">Share moments with your contacts</span></span>
+          <ComingSoonBadge />
+        </button>
+      </div>
 
       <ContactManager
         contacts={contacts}

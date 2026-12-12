@@ -8,7 +8,8 @@ import type { MockMessage } from "@/components/chat/types";
 import { ConversationList } from "@/components/conversations/conversation-list";
 import type { MessengerConversation } from "@/components/conversations/types";
 import { GroupDetailsPanel } from "@/components/groups/group-details-panel";
-import { AppearanceSettingsDialog } from "@/components/settings/appearance-settings-dialog";
+import { FeaturePlaceholderDialog, type PlaceholderFeature } from "@/components/settings/feature-placeholders";
+import { SettingsDialog } from "@/components/settings/settings-dialog";
 import {
   acknowledgeDelivered,
   acknowledgeRead,
@@ -200,7 +201,8 @@ export function AppShell() {
   const typingTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [groupDetails, setGroupDetails] = useState<GroupResponse | null>(null);
   const [groupDetailsOpen, setGroupDetailsOpen] = useState(false);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [placeholderFeature, setPlaceholderFeature] = useState<PlaceholderFeature | null>(null);
   const [wallpaperByConversation, setWallpaperByConversation] = useState<Record<string, string>>({});
   const [wallpapersLoaded, setWallpapersLoaded] = useState(false);
   const unreadFetchSequenceRef = useRef(0);
@@ -736,7 +738,8 @@ export function AppShell() {
           onCreateGroup={handleCreateGroup}
           onGroupCreated={handleGroupCreated}
           onLogout={logout}
-          onOpenSettings={() => setAppearanceOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenStories={() => setPlaceholderFeature("stories")}
         />
       </aside>
       <main
@@ -760,6 +763,7 @@ export function AppShell() {
           onReadMessage={handleReadMessage}
           onReact={handleReact}
           onRemoveReaction={handleRemoveReaction}
+          onOpenCall={(feature) => setPlaceholderFeature(feature)}
           onOpenGroupDetails={() => setGroupDetailsOpen(true)}
           wallpaper={selectedConversationBackendId ? wallpaperByConversation[String(selectedConversationBackendId)] ?? null : null}
           onWallpaperChange={(wallpaper) => {
@@ -787,7 +791,8 @@ export function AppShell() {
           onClose={() => setGroupDetailsOpen(false)}
         />
       ) : null}
-      <AppearanceSettingsDialog open={appearanceOpen} onClose={() => setAppearanceOpen(false)} />
+      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <FeaturePlaceholderDialog feature={placeholderFeature} onClose={() => setPlaceholderFeature(null)} />
     </div>
   );
 }

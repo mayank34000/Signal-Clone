@@ -8,6 +8,7 @@ import { MessageComposer, type EditTarget, type ReplyTarget } from "@/components
 import type { MockMessage } from "@/components/chat/types";
 import type { MessengerConversation } from "@/components/conversations/types";
 import type { ChatConnectionStatus } from "@/hooks/useChatSocket";
+import { FeatureIcon, type PlaceholderFeature } from "@/components/settings/feature-placeholders";
 
 const groupSenderNames: Record<string, string> = {
   [CURRENT_USER_ID]: "You",
@@ -147,6 +148,7 @@ type ChatPanelProps = {
   onReact: (messageId: string, emoji: string) => Promise<void>;
   onRemoveReaction: (messageId: string) => Promise<void>;
   onOpenGroupDetails: () => void;
+  onOpenCall: (feature: Extract<PlaceholderFeature, "voice-call" | "video-call">) => void;
   wallpaper: string | null;
   onWallpaperChange: (wallpaper: string | null) => void;
 };
@@ -169,6 +171,7 @@ export function ChatPanel({
   onReact,
   onRemoveReaction,
   onOpenGroupDetails,
+  onOpenCall,
   wallpaper,
   onWallpaperChange,
 }: ChatPanelProps) {
@@ -325,6 +328,8 @@ export function ChatPanel({
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <button type="button" title="Voice call" aria-label="Start a voice call" onClick={() => onOpenCall("voice-call")} className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#34424c] text-[#c1d2df] transition hover:bg-[#263543] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6b95ed]"><FeatureIcon name="voice" className="size-[18px]" /></button>
+            <button type="button" title="Video call" aria-label="Start a video call" onClick={() => onOpenCall("video-call")} className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#34424c] text-[#c1d2df] transition hover:bg-[#263543] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6b95ed]"><FeatureIcon name="video" className="size-[18px]" /></button>
             <details className="relative">
               <summary className="cursor-pointer list-none rounded-lg border border-[#34424c] px-3 py-2 text-xs text-[#c1d2df] hover:bg-[#263543]">Chat appearance</summary>
               <div className="absolute right-0 top-11 z-20 w-56 rounded-xl border border-[#34424c] bg-[#151d24] p-3 shadow-xl">
