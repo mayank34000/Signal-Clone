@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, delete, event
+from sqlalchemy import create_engine, delete, event, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.security import create_access_token
@@ -498,6 +499,238 @@ class ResourceApiTests(unittest.TestCase):
             self.client.get("/api/conversations/1/members").status_code,
             401,
         )
+
+    def test_direct_conversation_creation_adds_owner_and_exactly_two_members(self):
+        target_user_id = self.create_user("bob")
+        with self.SessionLocal() as session:
+            session.add(
+                self.Contact(
+                    owner_id=self.current_user_id,
+                    contact_user_id=target_user_id,
+                )
+            )
+            session.commit()
+
+        response = self.client.post(
+            "/api/conversations/direct",
+            json={"target_user_id": target_user_id},
+            headers=self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 201)
+        payload = response.json()
+        self.assertEqual(payload["conversation_type"], "direct")
+        self.assertIsNone(payload["group_name"])
+        self.assertEqual(payload["member_count"], 2)
+        self.assertEqual(payload["other_participant"]["user_id"], target_user_id)
+
+        with self.SessionLocal() as session:
+            conversation = session.get(self.Conversation, payload["id"])
+            memberships = session.scalars(
+                select(self.ConversationMember).where(
+                    self.ConversationMember.conversation_id == payload["id"]
+                )
+            ).all()
+            self.assertEqual(conversation.creator_id, self.current_user_id)
+            self.assertEqual(
+                {member.user_id for member in memberships},
+                {self.current_user_id, target_user_id},
+            )
+            self.assertEqual(len(memberships), 2)
+            self.assertTrue(all(member.left_at is None for member in memberships))
+            self.assertEqual(
+                next(
+                    member.role
+                    for member in memberships
+                    if member.user_id == self.current_user_id
+                ),
+                "owner",
+            )
+            self.assertEqual(
+                (conversation.direct_user_low_id, conversation.direct_user_high_id),
+                tuple(sorted((self.current_user_id, target_user_id))),
+            )
+
+    def test_direct_conversation_requires_target_to_be_a_contact(self):
+        target_user_id = self.create_user("bob")
+
+        response = self.client.post(
+            "/api/conversations/direct",
+            json={"target_user_id": target_user_id},
+            headers=self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 403)
+        with self.SessionLocal() as session:
+            self.assertEqual(session.scalars(select(self.Conversation)).all(), [])
+            self.assertEqual(
+                session.scalars(select(self.ConversationMember)).all(),
+                [],
+            )
+
+    def test_direct_conversation_rejects_nonexistent_and_self_targets(self):
+        missing = self.client.post(
+            "/api/conversations/direct",
+            json={"target_user_id": 999999},
+            headers=self.auth_headers(),
+        )
+        self_target = self.client.post(
+            "/api/conversations/direct",
+            json={"target_user_id": self.current_user_id},
+            headers=self.auth_headers(),
+        )
+
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(self_target.status_code, 400)
+        with self.SessionLocal() as session:
+            self.assertEqual(session.scalars(select(self.Conversation)).all(), [])
+
+    def test_direct_conversation_returns_existing_active_conversation(self):
+        target_user_id = self.create_user("bob")
+        with self.SessionLocal() as session:
+            session.add(
+                self.Contact(
+                    owner_id=self.current_user_id,
+                    contact_user_id=target_user_id,
+                )
+            )
+            session.commit()
+        existing_id = self.create_conversation(
+            [self.current_user_id, target_user_id]
+        )
+
+        response = self.client.post(
+            "/api/conversations/direct",
+            json={"target_user_id": target_user_id},
+            headers=self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["id"], existing_id)
+        with self.SessionLocal() as session:
+            self.assertEqual(
+                len(session.scalars(select(self.Conversation)).all()),
+                1,
+            )
+            existing = session.get(self.Conversation, existing_id)
+            self.assertEqual(
+                (existing.direct_user_low_id, existing.direct_user_high_id),
+                tuple(sorted((self.current_user_id, target_user_id))),
+            )
+
+    def test_direct_conversation_endpoints_require_authentication(self):
+        response = self.client.post(
+            "/api/conversations/direct",
+            json={"target_user_id": 1},
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_direct_conversation_request_rejects_creator_identity(self):
+        target_user_id = self.create_user("bob")
+        response = self.client.post(
+            "/api/conversations/direct",
+            json={
+                "target_user_id": target_user_id,
+                "creator_id": target_user_id,
+            },
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_new_direct_conversation_appears_in_list_and_member_results(self):
+        target_user_id = self.create_user("bob")
+        with self.SessionLocal() as session:
+            session.add(
+                self.Contact(
+                    owner_id=self.current_user_id,
+                    contact_user_id=target_user_id,
+                )
+            )
+            session.commit()
+
+        created = self.client.post(
+            "/api/conversations/direct",
+            json={"target_user_id": target_user_id},
+            headers=self.auth_headers(),
+        )
+        conversation_id = created.json()["id"]
+
+        conversations = self.client.get(
+            "/api/conversations",
+            headers=self.auth_headers(),
+        )
+        members = self.client.get(
+            f"/api/conversations/{conversation_id}/members",
+            headers=self.auth_headers(),
+        )
+
+        self.assertEqual(conversations.status_code, 200)
+        self.assertEqual([item["id"] for item in conversations.json()], [conversation_id])
+        self.assertEqual(members.status_code, 200)
+        self.assertEqual(
+            {member["user_id"] for member in members.json()},
+            {self.current_user_id, target_user_id},
+        )
+
+    def test_direct_pair_database_constraint_prevents_duplicates(self):
+        target_user_id = self.create_user("bob")
+        low_user_id, high_user_id = sorted((self.current_user_id, target_user_id))
+        with self.SessionLocal() as session:
+            session.add_all(
+                [
+                    self.Conversation(
+                        conversation_type="direct",
+                        creator_id=self.current_user_id,
+                        direct_user_low_id=low_user_id,
+                        direct_user_high_id=high_user_id,
+                    ),
+                    self.Conversation(
+                        conversation_type="direct",
+                        creator_id=self.current_user_id,
+                        direct_user_low_id=low_user_id,
+                        direct_user_high_id=high_user_id,
+                    ),
+                ]
+            )
+            with self.assertRaises(IntegrityError):
+                session.commit()
+            session.rollback()
+
+    def test_direct_conversation_creation_rolls_back_if_membership_insert_fails(self):
+        target_user_id = self.create_user("bob")
+        with self.SessionLocal() as session:
+            session.add(
+                self.Contact(
+                    owner_id=self.current_user_id,
+                    contact_user_id=target_user_id,
+                )
+            )
+            session.commit()
+
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TRIGGER fail_direct_member_insert "
+                "BEFORE INSERT ON conversation_members "
+                "WHEN NEW.role = 'member' "
+                "BEGIN SELECT RAISE(ABORT, 'forced test failure'); END"
+            )
+
+        response = self.client.post(
+            "/api/conversations/direct",
+            json={"target_user_id": target_user_id},
+            headers=self.auth_headers(),
+        )
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("DROP TRIGGER fail_direct_member_insert")
+
+        self.assertEqual(response.status_code, 409)
+        with self.SessionLocal() as session:
+            self.assertEqual(session.scalars(select(self.Conversation)).all(), [])
+            self.assertEqual(
+                len(session.scalars(select(self.ConversationMember)).all()),
+                0,
+            )
+
 
 
 if __name__ == "__main__":

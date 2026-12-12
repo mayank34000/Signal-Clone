@@ -1,7 +1,13 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class DirectConversationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_user_id: int = Field(gt=0)
 
 
 class ConversationParticipantResponse(BaseModel):

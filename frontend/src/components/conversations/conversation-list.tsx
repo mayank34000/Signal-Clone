@@ -14,6 +14,7 @@ type ConversationListProps = {
   onRetry: () => void;
   onAddContact: (username: string) => Promise<void>;
   onRemoveContact: (contactId: number) => Promise<void>;
+  onStartConversation: (contact: Contact) => Promise<void>;
   onLogout: () => void;
 };
 
@@ -29,6 +30,7 @@ export function ConversationList({
   onRetry,
   onAddContact,
   onRemoveContact,
+  onStartConversation,
   onLogout,
 }: ConversationListProps) {
   return (
@@ -67,6 +69,7 @@ export function ConversationList({
         onRetry={onRetry}
         onAddContact={onAddContact}
         onRemoveContact={onRemoveContact}
+        onStartConversation={onStartConversation}
       />
 
       <div className="flex items-center justify-between px-5 pb-2 pt-1">

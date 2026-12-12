@@ -65,6 +65,13 @@ export function getConversations(signal?: AbortSignal) {
   return apiRequest<Conversation[]>("/api/conversations", { signal });
 }
 
+export function createDirectConversation(targetUserId: number) {
+  return apiRequest<Conversation>("/api/conversations/direct", {
+    method: "POST",
+    body: JSON.stringify({ target_user_id: targetUserId }),
+  });
+}
+
 export function getConversation(conversationId: number, signal?: AbortSignal) {
   return apiRequest<Conversation>(`/api/conversations/${conversationId}`, {
     signal,

@@ -10,6 +10,7 @@ import { ConversationList } from "@/components/conversations/conversation-list";
 import type { MessengerConversation } from "@/components/conversations/types";
 import {
   addContact as addContactRequest,
+  createDirectConversation,
   getContacts,
   getConversation,
   getConversationMembers,
@@ -192,6 +193,25 @@ export function AppShell() {
     setContacts((current) => current.filter((contact) => contact.id !== contactId));
   }
 
+  async function handleStartConversation(contact: Contact) {
+    const response = await createDirectConversation(contact.user_id);
+    const existingConversation = conversations.find(
+      (conversation) => conversation.backendId === response.id,
+    );
+    const conversation = toMessengerConversation(
+      response,
+      existingConversation?.preview ?? "",
+    );
+
+    setConversations((current) =>
+      sortConversations([
+        conversation,
+        ...current.filter((item) => item.id !== conversation.id),
+      ]),
+    );
+    await handleSelectConversation(conversation);
+  }
+
   async function handleSelectConversation(
     conversation: MessengerConversation,
   ) {
@@ -291,6 +311,7 @@ export function AppShell() {
           onRetry={retryLoading}
           onAddContact={handleAddContact}
           onRemoveContact={handleRemoveContact}
+          onStartConversation={handleStartConversation}
           onLogout={logout}
         />
       </aside>

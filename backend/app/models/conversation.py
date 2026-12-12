@@ -3,7 +3,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -25,6 +32,20 @@ class Conversation(Base):
             "conversation_type != 'direct' OR group_name IS NULL",
             name="ck_direct_conversations_have_no_group_name",
         ),
+        CheckConstraint(
+            "(conversation_type = 'group' AND direct_user_low_id IS NULL "
+            "AND direct_user_high_id IS NULL) OR "
+            "(conversation_type = 'direct' AND "
+            "((direct_user_low_id IS NULL AND direct_user_high_id IS NULL) OR "
+            "(direct_user_low_id IS NOT NULL AND direct_user_high_id IS NOT NULL "
+            "AND direct_user_low_id < direct_user_high_id)))",
+            name="ck_conversations_direct_pair",
+        ),
+        UniqueConstraint(
+            "direct_user_low_id",
+            "direct_user_high_id",
+            name="uq_conversations_direct_pair",
+        ),
         Index("ix_conversations_creator_id", "creator_id"),
     )
 
@@ -32,6 +53,12 @@ class Conversation(Base):
     conversation_type: Mapped[str] = mapped_column(String(20), nullable=False)
     group_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     creator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    direct_user_low_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    direct_user_high_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

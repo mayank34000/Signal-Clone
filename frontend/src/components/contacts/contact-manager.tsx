@@ -15,6 +15,7 @@ type ContactManagerProps = {
   onRetry: () => void;
   onAddContact: (username: string) => Promise<void>;
   onRemoveContact: (contactId: number) => Promise<void>;
+  onStartConversation: (contact: Contact) => Promise<void>;
 };
 
 type SearchState = {
@@ -34,11 +35,14 @@ export function ContactManager({
   onRetry,
   onAddContact,
   onRemoveContact,
+  onStartConversation,
 }: ContactManagerProps) {
   const [query, setQuery] = useState("");
   const [searchState, setSearchState] = useState<SearchState | null>(null);
   const [pendingUserId, setPendingUserId] = useState<number | null>(null);
   const [pendingContactId, setPendingContactId] = useState<number | null>(null);
+  const [pendingConversationUserId, setPendingConversationUserId] =
+    useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
@@ -97,6 +101,20 @@ export function ContactManager({
       setActionError(getErrorMessage(error, "Unable to remove this contact."));
     } finally {
       setPendingContactId(null);
+    }
+  }
+
+  async function handleStartConversation(contact: Contact) {
+    setPendingConversationUserId(contact.user_id);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      await onStartConversation(contact);
+      setActionMessage(`Opening your conversation with ${contact.display_name}.`);
+    } catch (error) {
+      setActionError(getErrorMessage(error, "Unable to start this conversation."));
+    } finally {
+      setPendingConversationUserId(null);
     }
   }
 
@@ -243,9 +261,21 @@ export function ContactManager({
               </div>
               <button
                 type="button"
+                onClick={() => void handleStartConversation(contact)}
+                disabled={pendingConversationUserId !== null}
+                className="shrink-0 rounded-lg px-2 py-1.5 text-xs font-medium text-[#a9c1ff] hover:bg-[#263543] disabled:cursor-wait disabled:opacity-60"
+              >
+                {pendingConversationUserId === contact.user_id
+                  ? "Opening…"
+                  : "Message"}
+              </button>
+              <button
+                type="button"
                 aria-label={`Remove ${contact.display_name} from contacts`}
                 onClick={() => void handleRemoveContact(contact)}
-                disabled={pendingContactId !== null}
+                disabled={
+                  pendingContactId !== null || pendingConversationUserId !== null
+                }
                 className="shrink-0 rounded-lg px-2 py-1.5 text-xs text-[#9caab4] hover:bg-[#263543] hover:text-white disabled:cursor-wait disabled:opacity-60"
               >
                 {pendingContactId === contact.id ? "Removing…" : "Remove"}
