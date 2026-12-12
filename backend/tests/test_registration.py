@@ -205,6 +205,59 @@ class UserRegistrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()["detail"], "Invalid username or password")
 
+    def test_direct_registration_then_login_and_missing_secret_response(self):
+        from fastapi import HTTPException
+
+        from app.api.auth import login_user, register_user
+        from app.schemas.auth import LoginRequest, UserRegistrationRequest
+
+        payload = UserRegistrationRequest(
+            username="flow-check",
+            display_name="Flow Check",
+            password="a secure password",
+        )
+        with self.SessionLocal() as session, patch.dict(
+            os.environ,
+            {"JWT_SECRET_KEY": "test-only-secret-key-for-jwt-signing-32bytes"},
+        ):
+            created = register_user(payload, session)
+            stored = session.query(self.User).filter_by(username="flow-check").one()
+            self.assertEqual(created.id, stored.id)
+            self.assertTrue(verify_password("a secure password", stored.password_hash))
+
+            response = login_user(
+                LoginRequest(username="flow-check", password="a secure password"),
+                session,
+            )
+            claims = decode_access_token(response.access_token)
+            self.assertEqual(response.token_type, "bearer")
+            self.assertEqual(claims["sub"], str(stored.id))
+
+            with self.assertRaises(HTTPException) as invalid:
+                login_user(LoginRequest(username="flow-check", password="wrong password"), session)
+            self.assertEqual(invalid.exception.status_code, 401)
+
+        with self.SessionLocal() as session, patch.dict(os.environ):
+            os.environ.pop("JWT_SECRET_KEY", None)
+            with self.assertRaises(HTTPException) as missing_secret:
+                login_user(
+                    LoginRequest(username="flow-check", password="a secure password"),
+                    session,
+                )
+            self.assertEqual(missing_secret.exception.status_code, 503)
+
+            with self.assertRaises(HTTPException) as registration_blocked:
+                register_user(
+                    UserRegistrationRequest(
+                        username="blocked-flow",
+                        display_name="Blocked Flow",
+                        password="a secure password",
+                    ),
+                    session,
+                )
+            self.assertEqual(registration_blocked.exception.status_code, 503)
+            self.assertIsNone(session.query(self.User).filter_by(username="blocked-flow").first())
+
     def test_expired_access_token_is_rejected(self):
         expired_token = jwt.encode(
             {

@@ -18,6 +18,7 @@ from app import models as _models  # Import models so their tables register on B
 
 PAIR_COLUMNS = ("direct_user_low_id", "direct_user_high_id")
 PAIR_INDEX_NAME = "uq_conversations_direct_pair"
+MESSAGE_IDEMPOTENCY_INDEX = "uq_messages_client_idempotency"
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,34 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
                     "Existing database is missing required tables: "
                     + ", ".join(sorted(missing_tables))
                 )
+
+            if "messages" in tables:
+                message_columns = {
+                    column["name"]
+                    for column in inspect(connection).get_columns("messages")
+                }
+                if "client_message_id" not in message_columns:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE messages ADD COLUMN client_message_id VARCHAR(100)"
+                    )
+                message_indexes = {
+                    index["name"]: index
+                    for index in inspect(connection).get_indexes("messages")
+                }
+                has_message_idempotency_key = any(
+                    set(item.get("column_names") or [])
+                    == {"conversation_id", "sender_id", "client_message_id"}
+                    for item in [
+                        *inspect(connection).get_unique_constraints("messages"),
+                        *message_indexes.values(),
+                    ]
+                    if item.get("unique", True)
+                )
+                if not has_message_idempotency_key:
+                    connection.exec_driver_sql(
+                        f"CREATE UNIQUE INDEX {MESSAGE_IDEMPOTENCY_INDEX} "
+                        "ON messages (conversation_id, sender_id, client_message_id)"
+                    )
 
             columns = {
                 column["name"]

@@ -7,6 +7,7 @@ import { MessageBubble } from "@/components/chat/message-bubble";
 import { MessageComposer } from "@/components/chat/message-composer";
 import type { MockMessage } from "@/components/chat/types";
 import type { MessengerConversation } from "@/components/conversations/types";
+import type { ChatConnectionStatus } from "@/hooks/useChatSocket";
 
 const groupSenderNames: Record<string, string> = {
   [CURRENT_USER_ID]: "You",
@@ -131,6 +132,8 @@ type ChatPanelProps = {
   conversationError: string | null;
   onSendMessage: (content: string) => void;
   onBack: () => void;
+  currentUserId: string | null;
+  connectionStatus: ChatConnectionStatus;
 };
 
 export function ChatPanel({
@@ -140,6 +143,8 @@ export function ChatPanel({
   conversationError,
   onSendMessage,
   onBack,
+  currentUserId,
+  connectionStatus,
 }: ChatPanelProps) {
   const isHydrated = useSyncExternalStore(
     subscribe,
@@ -273,7 +278,7 @@ export function ChatPanel({
                       ? ` · ${conversation.memberNames.join(", ")}`
                       : ""
                   }`
-                : "Direct conversation"}
+                : "Direct conversation"} · {connectionStatus[0].toUpperCase() + connectionStatus.slice(1)}
             </p>
           </div>
         </header>
@@ -292,7 +297,7 @@ export function ChatPanel({
                 </span>
               </li>
               {group.messages.map(({ message, timestamp }) => {
-                const isSent = message.senderId === CURRENT_USER_ID;
+                const isSent = message.senderId === currentUserId;
                 const senderName = isGroupConversation
                   ? (groupSenderNames[message.senderId] ?? "Participant")
                   : undefined;

@@ -233,6 +233,33 @@ class DatabaseSetupTests(unittest.TestCase):
         finally:
             target_engine.dispose()
 
+    def test_upgrade_adds_message_idempotency_key_and_unique_index(self):
+        target_engine = self.create_legacy_database("message-idempotency.db")
+        try:
+            with target_engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "CREATE TABLE messages (id INTEGER PRIMARY KEY, "
+                    "conversation_id INTEGER NOT NULL, sender_id INTEGER NOT NULL, "
+                    "content TEXT, created_at TEXT NOT NULL)"
+                )
+
+            self.database_setup.upgrade_database(target_engine)
+
+            inspector = inspect(target_engine)
+            columns = {column["name"] for column in inspector.get_columns("messages")}
+            self.assertIn("client_message_id", columns)
+            self.assertTrue(
+                any(
+                    index["name"] == "uq_messages_client_idempotency"
+                    and index["unique"]
+                    and set(index["column_names"])
+                    == {"conversation_id", "sender_id", "client_message_id"}
+                    for index in inspector.get_indexes("messages")
+                )
+            )
+        finally:
+            target_engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,4 +4,6 @@ export type MockMessage = {
   senderId: string;
   content: string;
   createdAt: string;
+  clientMessageId?: string;
+  deliveryState?: "pending" | "failed";
 };

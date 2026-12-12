@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, String
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -28,6 +28,10 @@ class Message(Base):
         ),
         Index("ix_messages_conversation_created_at", "conversation_id", "created_at"),
         Index("ix_messages_sender_id", "sender_id"),
+        UniqueConstraint(
+            "conversation_id", "sender_id", "client_message_id",
+            name="uq_messages_client_idempotency",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -37,6 +41,7 @@ class Message(Base):
     )
     sender_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_message_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     message_type: Mapped[str] = mapped_column(
         String(20),
         default="text",

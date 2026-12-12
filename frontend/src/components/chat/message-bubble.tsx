@@ -46,6 +46,11 @@ export function MessageBubble({
       >
         {timeLabel}
       </time>
+      {message.deliveryState ? (
+        <span className="px-1 text-[10px] text-[#aeb9c2]">
+          {message.deliveryState === "pending" ? "Sending…" : "Not sent · please try again"}
+        </span>
+      ) : null}
     </li>
   );
 }

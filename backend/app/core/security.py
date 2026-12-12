@@ -50,6 +50,12 @@ def _get_access_token_expiration() -> timedelta:
     return timedelta(minutes=minutes)
 
 
+def validate_auth_configuration() -> None:
+    """Fail before auth routes mutate data if JWT settings are unusable."""
+    _get_jwt_secret_key()
+    _get_access_token_expiration()
+
+
 def create_access_token(
     subject: str,
     expires_delta: timedelta | None = None,

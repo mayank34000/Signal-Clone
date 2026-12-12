@@ -39,6 +39,21 @@ export type ConversationMember = ConversationParticipant & {
   joined_at: string;
 };
 
+export type MessageResponse = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  content: string;
+  created_at: string;
+  client_message_id: string | null;
+};
+
+export type MessageHistoryResponse = {
+  messages: MessageResponse[];
+  has_more: boolean;
+  next_cursor: number | null;
+};
+
 export function getContacts(signal?: AbortSignal) {
   return apiRequest<Contact[]>("/api/contacts", { signal });
 }
@@ -84,6 +99,16 @@ export function getConversationMembers(
 ) {
   return apiRequest<ConversationMember[]>(
     `/api/conversations/${conversationId}/members`,
+    { signal },
+  );
+}
+
+export function getConversationMessages(
+  conversationId: number,
+  signal?: AbortSignal,
+) {
+  return apiRequest<MessageHistoryResponse>(
+    `/api/conversations/${conversationId}/messages?limit=100`,
     { signal },
   );
 }

@@ -1,6 +1,7 @@
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
 ).replace(/\/+$/, "");
+export const API_URL = API_BASE_URL;
 
 const ACCESS_TOKEN_KEY = "signal_access_token";
 const accessTokenListeners = new Set<() => void>();
@@ -145,9 +146,17 @@ export async function apiRequest<T>(
       headers,
       cache: "no-store",
     });
-  } catch {
+  } catch (error) {
+    if (
+      requestOptions.signal?.aborted ||
+      (error instanceof Error && error.name === "AbortError")
+    ) {
+      throw error;
+    }
     throw new ApiError(
-      "Unable to connect to the server. Check your connection and try again.",
+      error instanceof TypeError
+        ? "Unable to connect to the server. Check your connection and try again."
+        : "The request could not be completed. Please try again.",
       0,
     );
   }

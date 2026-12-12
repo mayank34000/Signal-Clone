@@ -4,7 +4,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.security import (
+    create_access_token,
+    hash_password,
+    validate_auth_configuration,
+    verify_password,
+)
 from app.models import User
 from app.schemas.auth import (
     LoginRequest,
@@ -17,6 +22,16 @@ from app.schemas.auth import (
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
+def ensure_auth_configuration() -> None:
+    try:
+        validate_auth_configuration()
+    except RuntimeError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service is not configured. Set a valid JWT secret and restart the backend.",
+        ) from None
+
+
 @router.post(
     "/register",
     response_model=UserRegistrationResponse,
@@ -26,6 +41,7 @@ def register_user(
     request: UserRegistrationRequest,
     db: Session = Depends(get_db),
 ) -> User:
+    ensure_auth_configuration()
     username_exists = db.scalar(
         select(User.id).where(User.username == request.username)
     )
@@ -66,6 +82,7 @@ def login_user(
     request: LoginRequest,
     db: Session = Depends(get_db),
 ) -> LoginResponse:
+    ensure_auth_configuration()
     user = db.scalar(select(User).where(User.username == request.username))
 
     if user is None or not verify_password(request.password, user.password_hash):

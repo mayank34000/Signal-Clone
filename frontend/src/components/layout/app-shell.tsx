@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { ChatPanel } from "@/components/chat/chat-panel";
-import { CURRENT_USER_ID, mockMessages } from "@/components/chat/mock-messages";
 import type { MockMessage } from "@/components/chat/types";
 import { ConversationList } from "@/components/conversations/conversation-list";
 import type { MessengerConversation } from "@/components/conversations/types";
@@ -15,11 +14,15 @@ import {
   getConversation,
   getConversationMembers,
   getConversations,
+  getConversationMessages,
   removeContact as removeContactRequest,
   type Contact,
   type Conversation,
   type ConversationMember,
 } from "@/lib/messenger-api";
+import type { MessageResponse } from "@/lib/messenger-api";
+import { getAccessTokenSnapshot } from "@/lib/api-client";
+import { useChatSocket } from "@/hooks/useChatSocket";
 
 const avatarColors = [
   "bg-[#536b83]",
@@ -107,6 +110,30 @@ function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
+function readCurrentUserId(): string | null {
+  const token = getAccessTokenSnapshot();
+  if (!token) return null;
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown };
+    return typeof payload.sub === "string" ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+function toChatMessage(message: MessageResponse): MockMessage {
+  return {
+    id: message.id,
+    conversationId: message.conversation_id,
+    senderId: message.sender_id,
+    content: message.content,
+    createdAt: message.created_at,
+    clientMessageId: message.client_message_id ?? undefined,
+  };
+}
+
 export function AppShell() {
   const { logout } = useAuth();
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -116,7 +143,7 @@ export function AppShell() {
   const [conversationsLoading, setConversationsLoading] = useState(true);
   const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [messages, setMessages] = useState<MockMessage[]>(() => [...mockMessages]);
+  const [messages, setMessages] = useState<MockMessage[]>([]);
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
   >(null);
@@ -131,6 +158,32 @@ export function AppShell() {
   const detailRequestRef = useRef<AbortController | null>(null);
   const selectedConversation =
     conversations.find(({ id }) => id === selectedConversationId) ?? null;
+  const currentUserId = readCurrentUserId();
+
+  const applyServerMessage = useCallback((message: MessageResponse) => {
+    const incoming = toChatMessage(message);
+    setMessages((current) => {
+      const existing = current.findIndex(
+        (item) => item.id === incoming.id ||
+          (incoming.clientMessageId && item.clientMessageId === incoming.clientMessageId),
+      );
+      if (existing < 0) return [...current, incoming];
+      return current.map((item, index) => index === existing ? incoming : item);
+    });
+  }, []);
+
+  const syncSelectedConversation = useCallback(() => {
+    if (!selectedConversation) return;
+    getConversationMessages(selectedConversation.backendId)
+      .then(({ messages: history }) => history.forEach(applyServerMessage))
+      .catch(() => undefined);
+  }, [applyServerMessage, selectedConversation]);
+
+  const { status: connectionStatus, sendMessage: sendOverSocket } = useChatSocket(
+    selectedConversation?.backendId ?? null,
+    applyServerMessage,
+    syncSelectedConversation,
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -224,9 +277,10 @@ export function AppShell() {
     setSelectedConversationError(null);
 
     try {
-      const [details, members] = await Promise.all([
+      const [details, members, history] = await Promise.all([
         getConversation(conversation.backendId, controller.signal),
         getConversationMembers(conversation.backendId, controller.signal),
+        getConversationMessages(conversation.backendId, controller.signal),
       ]);
       if (controller.signal.aborted) return;
 
@@ -242,6 +296,11 @@ export function AppShell() {
           ),
         ),
       );
+      const loadedMessages = history.messages.map(toChatMessage);
+      setMessages((current) => [
+        ...current.filter((message) => message.conversationId !== conversation.id),
+        ...loadedMessages,
+      ]);
     } catch (error) {
       if (!controller.signal.aborted) {
         setSelectedConversationError(
@@ -262,18 +321,28 @@ export function AppShell() {
   }
 
   function handleSendMessage(content: string) {
-    if (!selectedConversation) return;
-
+    if (!selectedConversation || !currentUserId) return;
+    const clientMessageId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const newMessage: MockMessage = {
-      id: `message-${crypto.randomUUID()}`,
+      id: `pending-${clientMessageId}`,
       conversationId: selectedConversation.id,
-      senderId: CURRENT_USER_ID,
+      senderId: currentUserId,
       content,
       createdAt,
+      clientMessageId,
+      deliveryState: "pending",
     };
 
     setMessages((currentMessages) => [...currentMessages, newMessage]);
+    if (!sendOverSocket(content, clientMessageId)) {
+      setMessages((current) => current.map((message) =>
+        message.clientMessageId === clientMessageId
+          ? { ...message, deliveryState: "failed" }
+          : message,
+      ));
+      return;
+    }
     setConversations((currentConversations) =>
       sortConversations(
         currentConversations.map((conversation) =>
@@ -325,6 +394,8 @@ export function AppShell() {
           isConversationLoading={selectedConversationLoading}
           conversationError={selectedConversationError}
           onSendMessage={handleSendMessage}
+          currentUserId={currentUserId}
+          connectionStatus={connectionStatus}
           onBack={() => setMobileView("conversations")}
         />
       </main>
