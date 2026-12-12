@@ -6,7 +6,7 @@ import { CURRENT_USER_ID } from "@/components/chat/mock-messages";
 import { MessageBubble } from "@/components/chat/message-bubble";
 import { MessageComposer } from "@/components/chat/message-composer";
 import type { MockMessage } from "@/components/chat/types";
-import type { MockConversation } from "@/components/conversations/mock-conversations";
+import type { MessengerConversation } from "@/components/conversations/types";
 
 const groupSenderNames: Record<string, string> = {
   [CURRENT_USER_ID]: "You",
@@ -125,8 +125,10 @@ function groupMessagesByDate(messages: MockMessage[], isHydrated: boolean) {
 }
 
 type ChatPanelProps = {
-  conversation: MockConversation | null;
+  conversation: MessengerConversation | null;
   messages: MockMessage[];
+  isConversationLoading: boolean;
+  conversationError: string | null;
   onSendMessage: (content: string) => void;
   onBack: () => void;
 };
@@ -134,6 +136,8 @@ type ChatPanelProps = {
 export function ChatPanel({
   conversation,
   messages,
+  isConversationLoading,
+  conversationError,
   onSendMessage,
   onBack,
 }: ChatPanelProps) {
@@ -153,11 +157,16 @@ export function ChatPanel({
   const conversationMessageCount = conversationMessages.length;
 
   useLayoutEffect(() => {
+    if (isConversationLoading || conversationError) return;
+
     if (!conversationId) {
       previousConversationIdRef.current = null;
       previousMessageCountRef.current = 0;
       return;
     }
+
+    const messageList = messageListRef.current;
+    if (!messageList) return;
 
     const isNewConversation =
       previousConversationIdRef.current !== conversationId;
@@ -167,16 +176,18 @@ export function ChatPanel({
     previousConversationIdRef.current = conversationId;
     previousMessageCountRef.current = conversationMessageCount;
 
-    const messageList = messageListRef.current;
-    if (!messageList) return;
-
     if (isNewConversation) {
       isNearBottomRef.current = true;
       messageList.scrollTop = messageList.scrollHeight;
     } else if (hasNewMessages && isNearBottomRef.current) {
       messageList.scrollTop = messageList.scrollHeight;
     }
-  }, [conversationId, conversationMessageCount]);
+  }, [
+    conversationError,
+    conversationId,
+    conversationMessageCount,
+    isConversationLoading,
+  ]);
 
   function handleMessageListScroll() {
     const messageList = messageListRef.current;
@@ -189,10 +200,42 @@ export function ChatPanel({
     isNearBottomRef.current = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD;
   }
 
+  if (isConversationLoading || conversationError) {
+    return (
+      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-4 bg-[#10171d] px-6 text-center">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back to conversations"
+          className="absolute left-3 top-3 flex size-10 items-center justify-center rounded-full text-[#bdc8d0] outline-none hover:bg-[#202b34] focus-visible:ring-2 focus-visible:ring-[#6b95ed] md:hidden"
+        >
+          <span aria-hidden="true">←</span>
+        </button>
+        {isConversationLoading ? (
+          <p role="status" className="text-sm text-[#9caab4]">
+            Loading conversation…
+          </p>
+        ) : (
+          <div>
+            <p role="alert" className="text-sm text-[#ff9b9b]">
+              {conversationError}
+            </p>
+            <button
+              type="button"
+              onClick={onBack}
+              className="mt-3 text-sm text-[#a9c1ff] hover:underline"
+            >
+              Back to conversations
+            </button>
+          </div>
+        )}
+      </section>
+    );
+  }
+
   if (conversation) {
     const messageGroups = groupMessagesByDate(conversationMessages, isHydrated);
-    const isGroupConversation =
-      conversation.id === "family-chat" || conversation.id === "weekend-plans";
+    const isGroupConversation = conversation.conversationType === "group";
 
     return (
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#10171d]">
@@ -223,7 +266,15 @@ export function ChatPanel({
             <h1 className="truncate text-sm font-semibold text-[#e7edf2]">
               {conversation.name}
             </h1>
-            <p className="text-xs text-[#91a0ab]">Conversation</p>
+            <p className="truncate text-xs text-[#91a0ab]">
+              {isGroupConversation
+                ? `${conversation.memberCount} members${
+                    conversation.memberNames.length > 0
+                      ? ` · ${conversation.memberNames.join(", ")}`
+                      : ""
+                  }`
+                : "Direct conversation"}
+            </p>
           </div>
         </header>
 
