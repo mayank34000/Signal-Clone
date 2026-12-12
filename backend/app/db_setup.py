@@ -35,7 +35,7 @@ class UpgradeReport:
 
 def _require_sqlite(target_engine: Engine) -> None:
     if target_engine.dialect.name != "sqlite":
-        raise RuntimeError("This database setup utility currently supports SQLite only")
+        raise RuntimeError("This database setup utility supports SQLite-compatible databases only")
 
 
 def _ensure_reactions_table(connection) -> tuple[bool, bool]:
@@ -120,8 +120,8 @@ def _ensure_message_features(connection) -> tuple[tuple[str, ...], bool]:
 
 def initialize_fresh_database(target_engine: Engine = engine) -> None:
     """Create the current model schema only when the database has no tables."""
-    if target_engine.dialect.name != "sqlite":
-        with target_engine.connect() as connection:
+    if target_engine.dialect.name != "sqlite" or target_engine.dialect.driver == "libsql":
+        with target_engine.begin() as connection:
             if inspect(connection).get_table_names():
                 raise RuntimeError("Database is not empty. Use the upgrade command for an existing database.")
             Base.metadata.create_all(bind=connection)
