@@ -4,6 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -11,7 +12,14 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "sqlite:///./data/signal_messenger.db",
 )
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len("postgres://"):]
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len("postgresql://"):]
 database_url = make_url(DATABASE_URL)
+
+if os.getenv("VERCEL") and database_url.get_backend_name() == "sqlite":
+    raise RuntimeError("Vercel deployment requires a persistent DATABASE_URL; SQLite storage is ephemeral")
 
 if (
     database_url.get_backend_name() == "sqlite"
@@ -28,7 +36,10 @@ connect_args = (
     else {}
 )
 
-engine = create_engine(database_url, connect_args=connect_args)
+engine_options = {"pool_pre_ping": True}
+if os.getenv("VERCEL"):
+    engine_options["poolclass"] = NullPool
+engine = create_engine(database_url, connect_args=connect_args, **engine_options)
 
 if database_url.get_backend_name() == "sqlite":
     @event.listens_for(engine, "connect")

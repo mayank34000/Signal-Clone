@@ -46,6 +46,12 @@ export type MessageResponse = {
   content: string;
   created_at: string;
   client_message_id: string | null;
+  receipt_status?: "sent" | "delivered" | "read" | null;
+};
+
+export type RealtimeEvent = {
+  type: "message:new" | "message:delivered" | "message:read" | "typing:start" | "typing:stop" | "conversation:unread_updated";
+  data: Record<string, unknown>;
 };
 
 export type MessageHistoryResponse = {
@@ -110,5 +116,36 @@ export function getConversationMessages(
   return apiRequest<MessageHistoryResponse>(
     `/api/conversations/${conversationId}/messages?limit=100`,
     { signal },
+  );
+}
+
+export function sendConversationMessage(conversationId: number, content: string, clientMessageId: string) {
+  return apiRequest<MessageResponse>(`/api/conversations/${conversationId}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ content, client_message_id: clientMessageId }),
+  });
+}
+
+export function acknowledgeDelivered(conversationId: number, messageId: string) {
+  return apiRequest(`/api/conversations/${conversationId}/messages/${messageId}/delivered`, { method: "POST" });
+}
+
+export function acknowledgeRead(conversationId: number, messageId: string) {
+  return apiRequest(`/api/conversations/${conversationId}/read`, {
+    method: "POST",
+    body: JSON.stringify({ message_id: Number(messageId) }),
+  });
+}
+
+export function sendTypingActivity(conversationId: number, active: boolean) {
+  return apiRequest(`/api/conversations/${conversationId}/typing`, {
+    method: "POST",
+    body: JSON.stringify({ active }),
+  });
+}
+
+export function getUnreadCounts(signal?: AbortSignal) {
+  return apiRequest<{ conversations: { conversation_id: string; unread_count: number }[]; total_unread: number }>(
+    "/api/conversations/unread-counts", { signal },
   );
 }

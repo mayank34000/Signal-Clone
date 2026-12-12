@@ -139,6 +139,11 @@ export function ConversationList({
                     {conversation.preview || "No message preview available"}
                   </p>
                 </div>
+                {conversation.unreadCount > 0 ? (
+                  <span aria-label={`${conversation.unreadCount} unread messages`} className="flex min-w-5 shrink-0 items-center justify-center rounded-full bg-[#3a76f0] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    {conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}
+                  </span>
+                ) : null}
               </button>
             </li>
           ))}

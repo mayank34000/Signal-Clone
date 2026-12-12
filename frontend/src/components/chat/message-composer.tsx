@@ -1,25 +1,45 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type MessageComposerProps = {
   conversationName: string;
   onSendMessage: (content: string) => void;
+  onTyping: (active: boolean) => void;
 };
 
 export function MessageComposer({
   conversationName,
   onSendMessage,
+  onTyping,
 }: MessageComposerProps) {
   const [message, setMessage] = useState("");
+  const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingRef = useRef(false);
   const trimmedMessage = message.trim();
+
+  function updateTyping(value: string) {
+    setMessage(value);
+    const active = Boolean(value.trim());
+    if (active && !typingRef.current) { typingRef.current = true; onTyping(true); }
+    if (stopTimer.current) clearTimeout(stopTimer.current);
+    if (active) stopTimer.current = setTimeout(() => { typingRef.current = false; onTyping(false); }, 1400);
+    else if (typingRef.current) { typingRef.current = false; onTyping(false); }
+  }
 
   function sendMessage() {
     if (!trimmedMessage) return;
 
     onSendMessage(trimmedMessage);
     setMessage("");
+    if (typingRef.current) { typingRef.current = false; onTyping(false); }
+    if (stopTimer.current) clearTimeout(stopTimer.current);
   }
+
+  useEffect(() => () => {
+    if (stopTimer.current) clearTimeout(stopTimer.current);
+    if (typingRef.current) onTyping(false);
+  }, [onTyping]);
 
   return (
     <form
@@ -36,7 +56,7 @@ export function MessageComposer({
         <textarea
           id="message-composer"
           value={message}
-          onChange={(event) => setMessage(event.target.value)}
+          onChange={(event) => updateTyping(event.target.value)}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&

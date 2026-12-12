@@ -1,46 +1,93 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Realtime } from "ably";
+import { useEffect, useRef, useState } from "react";
 
 import { clearAccessToken, getAccessTokenSnapshot, subscribeToAccessToken, API_URL } from "@/lib/api-client";
-import type { MessageResponse } from "@/lib/messenger-api";
+import type { MessageResponse, RealtimeEvent } from "@/lib/messenger-api";
 
 export type ChatConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected";
-
-type ServerEvent =
-  | { type: "message"; data: MessageResponse }
-  | { type: "error"; detail?: string };
+type ChatEvent = RealtimeEvent | { type: "message"; data: MessageResponse };
 
 export function useChatSocket(
   conversationId: number | null,
+  conversationIds: number[],
   onMessage: (message: MessageResponse) => void,
+  onEvent: (event: ChatEvent) => void,
   onReconnect: () => void,
 ) {
   const [status, setStatus] = useState<ChatConnectionStatus>("disconnected");
-  const socketRef = useRef<WebSocket | null>(null);
-  const callbacksRef = useRef({ onMessage, onReconnect });
+  const callbacksRef = useRef({ onMessage, onEvent, onReconnect });
   const [revision, setRevision] = useState(0);
+  const conversationIdsKey = [...new Set([...(conversationId ? [conversationId] : []), ...conversationIds])].sort((a, b) => a - b).join(",");
 
-  useEffect(() => {
-    callbacksRef.current = { onMessage, onReconnect };
-  }, [onMessage, onReconnect]);
-
+  useEffect(() => { callbacksRef.current = { onMessage, onEvent, onReconnect }; }, [onMessage, onEvent, onReconnect]);
   useEffect(() => {
     const unsubscribe = subscribeToAccessToken(() => setRevision((current) => current + 1));
     return () => { unsubscribe(); };
   }, []);
 
   useEffect(() => {
-    if (!conversationId) {
-      return;
-    }
+    const isAbly = process.env.NEXT_PUBLIC_REALTIME_PROVIDER === "ably";
+    if ((!conversationId && (!isAbly || !conversationIdsKey)) || !getAccessTokenSnapshot()) return;
     let stopped = false;
-    let socket: WebSocket | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
-    const token = getAccessTokenSnapshot();
-    if (!token) {
-      return;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let socket: WebSocket | null = null;
+    let realtime: Realtime | null = null;
+
+    const handleEvent = (event: ChatEvent) => {
+      if (event.type === "message" || event.type === "message:new") callbacksRef.current.onMessage(event.data as MessageResponse);
+      callbacksRef.current.onEvent(event);
+    };
+
+    if (isAbly) {
+      realtime = new Realtime({
+        authCallback: async (_params, callback) => {
+          const jwt = getAccessTokenSnapshot();
+          if (!jwt) { callback("Authentication required", ""); return; }
+          try {
+            const response = await fetch(`${API_URL}/api/realtime-token`, {
+              headers: { Authorization: `Bearer ${jwt}`, Accept: "application/json" }, cache: "no-store",
+            });
+            if (!response.ok) throw new Error("Realtime authorization failed");
+            const result = await response.json() as { token: string };
+            callback(null, result.token);
+          } catch { callback("Realtime authorization failed", ""); }
+        },
+      });
+      const currentRealtime = realtime;
+      const subscribedChannels = conversationIdsKey.split(",").filter(Boolean).flatMap((id) => [
+        realtime!.channels.get(`conversation:${id}`),
+        realtime!.channels.get(`conversation:${id}:activity`),
+      ]);
+      for (const currentChannel of subscribedChannels) {
+        currentChannel.subscribe((message) => {
+          const name = message.name ?? "";
+          if (name.startsWith("message:") || name.startsWith("typing:") || name === "conversation:unread_updated") {
+            const event = { type: name as RealtimeEvent["type"], data: (message.data ?? {}) as Record<string, unknown> };
+            if (name === "message:new") callbacksRef.current.onMessage(event.data as unknown as MessageResponse);
+            callbacksRef.current.onEvent(event);
+          }
+        });
+      }
+      currentRealtime.connection.on((state) => {
+        if (stopped) return;
+        if (state.current === "connected") {
+          const reconnected = attempts > 0;
+          attempts = 0;
+          setStatus("connected");
+          if (reconnected) callbacksRef.current.onReconnect();
+        } else if (["connecting", "disconnected", "suspended"].includes(state.current)) {
+          if (state.current === "disconnected" || state.current === "suspended") attempts += 1;
+          setStatus(attempts ? "reconnecting" : "connecting");
+        } else if (state.current === "failed") setStatus("disconnected");
+      });
+      return () => {
+        stopped = true;
+        subscribedChannels.forEach((currentChannel) => currentChannel.unsubscribe());
+        currentRealtime.close();
+      };
     }
 
     const connect = () => {
@@ -48,56 +95,35 @@ export function useChatSocket(
       setStatus(attempts === 0 ? "connecting" : "reconnecting");
       const url = new URL(`/ws/chat/${conversationId}`, API_URL);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      const token = getAccessTokenSnapshot();
+      if (!token) { setStatus("disconnected"); return; }
       socket = new WebSocket(url, ["signal-chat", `bearer.${token}`]);
-      socketRef.current = socket;
       socket.onopen = () => {
         if (stopped) return socket?.close();
-        const wasReconnect = attempts > 0;
+        const reconnected = attempts > 0;
         attempts = 0;
         setStatus("connected");
-        if (wasReconnect) callbacksRef.current.onReconnect();
+        if (reconnected) callbacksRef.current.onReconnect();
       };
       socket.onmessage = (event) => {
         try {
-          const payload = JSON.parse(String(event.data)) as ServerEvent;
-          if (payload.type === "message") callbacksRef.current.onMessage(payload.data);
-        } catch {
-          // Ignore malformed server events; the next history sync repairs state.
-        }
+          const payload = JSON.parse(String(event.data)) as ChatEvent;
+          handleEvent(payload);
+        } catch { /* History resynchronization repairs malformed or missed events. */ }
       };
       socket.onerror = () => socket?.close();
       socket.onclose = (event) => {
         if (stopped) return;
-        socketRef.current = null;
-        if (event.code === 4401) {
-          setStatus("disconnected");
-          clearAccessToken();
-          return;
-        }
-        if (event.code >= 4400 && event.code < 4500) {
-          setStatus("disconnected");
-          return;
-        }
+        if (event.code === 4401) { setStatus("disconnected"); clearAccessToken(); return; }
+        if (event.code >= 4400 && event.code < 4500) { setStatus("disconnected"); return; }
         attempts += 1;
         setStatus("reconnecting");
         retryTimer = setTimeout(connect, Math.min(1000 * 2 ** (attempts - 1), 30_000));
       };
     };
     connect();
-    return () => {
-      stopped = true;
-      if (retryTimer) clearTimeout(retryTimer);
-      socketRef.current = null;
-      socket?.close(1000, "Conversation changed");
-    };
-  }, [conversationId, revision]);
+    return () => { stopped = true; if (retryTimer) clearTimeout(retryTimer); socket?.close(1000, "Conversation changed"); };
+  }, [conversationId, conversationIdsKey, revision]);
 
-  const sendMessage = useCallback((content: string, clientMessageId: string) => {
-    const socket = socketRef.current;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ type: "message", content, client_message_id: clientMessageId }));
-    return true;
-  }, []);
-
-  return { status: conversationId ? status : "disconnected", sendMessage };
+  return { status: conversationId ? status : "disconnected" };
 }

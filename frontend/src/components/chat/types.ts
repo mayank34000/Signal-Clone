@@ -5,5 +5,5 @@ export type MockMessage = {
   content: string;
   createdAt: string;
   clientMessageId?: string;
-  deliveryState?: "pending" | "failed";
+  deliveryState?: "pending" | "failed" | "sent" | "delivered" | "read";
 };

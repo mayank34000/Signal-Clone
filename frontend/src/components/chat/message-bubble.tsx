@@ -16,7 +16,7 @@ export function MessageBubble({
   const hasValidTimestamp = Number.isFinite(Date.parse(message.createdAt));
 
   return (
-    <li className={`flex flex-col gap-1 ${isSent ? "items-end" : "items-start"}`}>
+    <li data-incoming-message-id={!isSent ? message.id : undefined} className={`flex flex-col gap-1 ${isSent ? "items-end" : "items-start"}`}>
       <article
         aria-label={
           isSent
@@ -46,9 +46,9 @@ export function MessageBubble({
       >
         {timeLabel}
       </time>
-      {message.deliveryState ? (
-        <span className="px-1 text-[10px] text-[#aeb9c2]">
-          {message.deliveryState === "pending" ? "Sending…" : "Not sent · please try again"}
+      {isSent && message.deliveryState ? (
+        <span aria-label={`Message ${message.deliveryState}`} className={`px-1 text-[10px] ${message.deliveryState === "read" ? "text-[#84b7ff]" : "text-[#aeb9c2]"}`}>
+          {message.deliveryState === "pending" ? "Sending…" : message.deliveryState === "failed" ? "Not sent · please try again" : message.deliveryState === "sent" ? "✓ Sent" : message.deliveryState === "delivered" ? "✓✓ Delivered" : "✓✓ Read"}
         </span>
       ) : null}
     </li>

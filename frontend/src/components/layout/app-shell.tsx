@@ -8,6 +8,8 @@ import type { MockMessage } from "@/components/chat/types";
 import { ConversationList } from "@/components/conversations/conversation-list";
 import type { MessengerConversation } from "@/components/conversations/types";
 import {
+  acknowledgeDelivered,
+  acknowledgeRead,
   addContact as addContactRequest,
   createDirectConversation,
   getContacts,
@@ -15,10 +17,14 @@ import {
   getConversationMembers,
   getConversations,
   getConversationMessages,
+  getUnreadCounts,
+  sendConversationMessage,
+  sendTypingActivity,
   removeContact as removeContactRequest,
   type Contact,
   type Conversation,
   type ConversationMember,
+  type RealtimeEvent,
 } from "@/lib/messenger-api";
 import type { MessageResponse } from "@/lib/messenger-api";
 import { getAccessTokenSnapshot } from "@/lib/api-client";
@@ -97,6 +103,7 @@ function toMessengerConversation(
     dateTime: conversation.updated_at,
     memberCount: conversation.member_count,
     memberNames: members.map((member) => member.display_name),
+    unreadCount: 0,
   };
 }
 
@@ -131,6 +138,7 @@ function toChatMessage(message: MessageResponse): MockMessage {
     content: message.content,
     createdAt: message.created_at,
     clientMessageId: message.client_message_id ?? undefined,
+    deliveryState: message.receipt_status ?? undefined,
   };
 }
 
@@ -144,6 +152,9 @@ export function AppShell() {
   const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [messages, setMessages] = useState<MockMessage[]>([]);
+  const [typingUserId, setTypingUserId] = useState<string | null>(null);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readAckRef = useRef(new Set<string>());
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
   >(null);
@@ -158,6 +169,7 @@ export function AppShell() {
   const detailRequestRef = useRef<AbortController | null>(null);
   const selectedConversation =
     conversations.find(({ id }) => id === selectedConversationId) ?? null;
+  const selectedConversationBackendId = selectedConversation?.backendId ?? null;
   const currentUserId = readCurrentUserId();
 
   const applyServerMessage = useCallback((message: MessageResponse) => {
@@ -172,6 +184,42 @@ export function AppShell() {
     });
   }, []);
 
+  const refreshUnreadCounts = useCallback(() => {
+    getUnreadCounts().then(({ conversations: counts }) => {
+      const countById = new Map(counts.map((item) => [item.conversation_id, item.unread_count]));
+      setConversations((current) => current.map((conversation) => ({
+        ...conversation,
+        unreadCount: countById.get(String(conversation.backendId)) ?? 0,
+      })));
+    }).catch(() => undefined);
+  }, []);
+
+  const handleRealtimeEvent = useCallback((event: RealtimeEvent | { type: "message"; data: MessageResponse }) => {
+    if (event.type === "message:new" || event.type === "message") {
+      const message = event.data as unknown as MessageResponse;
+      if (message.sender_id !== currentUserId) {
+        acknowledgeDelivered(Number(message.conversation_id), message.id).catch(() => undefined);
+      }
+    } else if (event.type === "message:delivered") {
+      const data = event.data as { message_id?: string; status?: string };
+      if (data.message_id) setMessages((current) => current.map((message) => message.id === data.message_id
+        ? { ...message, deliveryState: data.status === "read" ? "read" : "delivered" }
+        : message));
+    } else if (event.type === "message:read") {
+      const data = event.data as { message_ids?: string[] };
+      const ids = new Set(data.message_ids ?? []);
+      setMessages((current) => current.map((message) => ids.has(message.id) ? { ...message, deliveryState: "read" } : message));
+    } else if (event.type === "typing:start" || event.type === "typing:stop") {
+      const data = event.data as { user_id?: string };
+      if (data.user_id && data.user_id !== currentUserId) {
+        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+        setTypingUserId(event.type === "typing:start" ? data.user_id : null);
+        if (event.type === "typing:start") typingTimerRef.current = setTimeout(() => setTypingUserId(null), 2500);
+      }
+    }
+    if (event.type === "message:new" || event.type === "message" || event.type === "conversation:unread_updated" || event.type === "message:read") refreshUnreadCounts();
+  }, [currentUserId, refreshUnreadCounts]);
+
   const syncSelectedConversation = useCallback(() => {
     if (!selectedConversation) return;
     getConversationMessages(selectedConversation.backendId)
@@ -179,11 +227,28 @@ export function AppShell() {
       .catch(() => undefined);
   }, [applyServerMessage, selectedConversation]);
 
-  const { status: connectionStatus, sendMessage: sendOverSocket } = useChatSocket(
-    selectedConversation?.backendId ?? null,
+  const handleRealtimeReconnect = useCallback(() => {
+    syncSelectedConversation();
+    refreshUnreadCounts();
+  }, [refreshUnreadCounts, syncSelectedConversation]);
+
+  const { status: connectionStatus } = useChatSocket(
+    selectedConversationBackendId,
+    conversations.map((conversation) => conversation.backendId),
     applyServerMessage,
-    syncSelectedConversation,
+    handleRealtimeEvent,
+    handleRealtimeReconnect,
   );
+
+  useEffect(() => { refreshUnreadCounts(); }, [refreshUnreadCounts, reloadKey]);
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_REALTIME_PROVIDER === "ably") return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") refreshUnreadCounts();
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [refreshUnreadCounts]);
+  useEffect(() => () => { if (typingTimerRef.current) clearTimeout(typingTimerRef.current); }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -211,6 +276,7 @@ export function AppShell() {
             sortConversations(items.map((item) => toMessengerConversation(item))),
           );
           setConversationsError(null);
+          refreshUnreadCounts();
         }
       })
       .catch((error: unknown) => {
@@ -225,7 +291,7 @@ export function AppShell() {
       });
 
     return () => controller.abort();
-  }, [reloadKey]);
+  }, [refreshUnreadCounts, reloadKey]);
 
   useEffect(() => {
     return () => detailRequestRef.current?.abort();
@@ -259,7 +325,7 @@ export function AppShell() {
     setConversations((current) =>
       sortConversations([
         conversation,
-        ...current.filter((item) => item.id !== conversation.id),
+            ...current.filter((item) => item.id !== conversation.id),
       ]),
     );
     await handleSelectConversation(conversation);
@@ -297,6 +363,9 @@ export function AppShell() {
         ),
       );
       const loadedMessages = history.messages.map(toChatMessage);
+      loadedMessages.filter((message) => message.senderId !== currentUserId).forEach((message) => {
+        acknowledgeDelivered(conversation.backendId, message.id).catch(() => undefined);
+      });
       setMessages((current) => [
         ...current.filter((message) => message.conversationId !== conversation.id),
         ...loadedMessages,
@@ -335,32 +404,30 @@ export function AppShell() {
     };
 
     setMessages((currentMessages) => [...currentMessages, newMessage]);
-    if (!sendOverSocket(content, clientMessageId)) {
-      setMessages((current) => current.map((message) =>
-        message.clientMessageId === clientMessageId
-          ? { ...message, deliveryState: "failed" }
-          : message,
-      ));
-      return;
-    }
-    setConversations((currentConversations) =>
-      sortConversations(
-        currentConversations.map((conversation) =>
+    sendConversationMessage(selectedConversation.backendId, content, clientMessageId)
+      .then((message) => {
+        applyServerMessage(message);
+        setConversations((currentConversations) => sortConversations(currentConversations.map((conversation) =>
           conversation.id === selectedConversation.id
-            ? {
-                ...conversation,
-                preview:
-                  conversation.conversationType === "group"
-                    ? `You: ${content}`
-                    : content,
-                timestamp: formatActivityTimestamp(createdAt),
-                dateTime: createdAt,
-              }
+            ? { ...conversation, preview: conversation.conversationType === "group" ? `You: ${content}` : content,
+                timestamp: formatActivityTimestamp(message.created_at), dateTime: message.created_at }
             : conversation,
-        ),
-      ),
-    );
+        )));
+      })
+      .catch(() => setMessages((current) => current.map((message) =>
+        message.clientMessageId === clientMessageId ? { ...message, deliveryState: "failed" } : message,
+      )));
   }
+
+  const handleTyping = useCallback((active: boolean) => {
+    if (selectedConversationBackendId) sendTypingActivity(selectedConversationBackendId, active).catch(() => undefined);
+  }, [selectedConversationBackendId]);
+
+  const handleReadMessage = useCallback((messageId: string) => {
+    if (!selectedConversationBackendId || !currentUserId || !/^\d+$/.test(messageId) || readAckRef.current.has(messageId)) return;
+    readAckRef.current.add(messageId);
+    acknowledgeRead(selectedConversationBackendId, messageId).then(() => refreshUnreadCounts()).catch(() => readAckRef.current.delete(messageId));
+  }, [currentUserId, refreshUnreadCounts, selectedConversationBackendId]);
 
   return (
     <div className="flex h-dvh min-h-0 w-full min-w-0 overflow-hidden bg-[#10171d] text-[#e7edf2]">
@@ -396,6 +463,9 @@ export function AppShell() {
           onSendMessage={handleSendMessage}
           currentUserId={currentUserId}
           connectionStatus={connectionStatus}
+          typing={typingUserId !== null}
+          onTyping={handleTyping}
+          onReadMessage={handleReadMessage}
           onBack={() => setMobileView("conversations")}
         />
       </main>

@@ -10,4 +10,5 @@ export type MessengerConversation = {
   dateTime: string;
   memberCount: number;
   memberNames: string[];
+  unreadCount: number;
 };

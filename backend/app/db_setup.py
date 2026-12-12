@@ -36,7 +36,12 @@ def _require_sqlite(target_engine: Engine) -> None:
 
 def initialize_fresh_database(target_engine: Engine = engine) -> None:
     """Create the current model schema only when the database has no tables."""
-    _require_sqlite(target_engine)
+    if target_engine.dialect.name != "sqlite":
+        with target_engine.connect() as connection:
+            if inspect(connection).get_table_names():
+                raise RuntimeError("Database is not empty. Use the upgrade command for an existing database.")
+            Base.metadata.create_all(bind=connection)
+        return
 
     with target_engine.connect() as connection:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -140,6 +145,20 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
     report; this utility never merges or deletes conversations or memberships.
     Re-running the upgrade checks the current schema and is safe.
     """
+    if target_engine.dialect.name == "postgresql":
+        from app.models.message_receipt import MessageReceipt
+
+        with target_engine.begin() as connection:
+            MessageReceipt.__table__.create(connection, checkfirst=True)
+            connection.exec_driver_sql(
+                "INSERT INTO message_receipts (message_id, recipient_id, status, sent_at) "
+                "SELECT m.id, cm.user_id, 'sent', CURRENT_TIMESTAMP "
+                "FROM messages AS m JOIN conversation_members AS cm "
+                "ON cm.conversation_id = m.conversation_id "
+                "WHERE cm.user_id != m.sender_id AND cm.left_at IS NULL "
+                "ON CONFLICT (message_id, recipient_id) DO NOTHING"
+            )
+        return UpgradeReport((), (), (), False)
     _require_sqlite(target_engine)
     added_columns: list[str] = []
     backfilled_ids: list[int] = []
@@ -160,6 +179,23 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
                 )
 
             if "messages" in tables:
+                # Receipts were introduced before this migration was wired into
+                # the existing-database upgrade path. Create only the missing
+                # normalized table; never rebuild or rewrite existing messages.
+                if "message_receipts" not in tables:
+                    from app.models.message_receipt import MessageReceipt
+
+                    MessageReceipt.__table__.create(connection, checkfirst=True)
+                    tables.add("message_receipts")
+                if "message_receipts" in tables:
+                    connection.exec_driver_sql(
+                        "INSERT OR IGNORE INTO message_receipts "
+                        "(message_id, recipient_id, status, sent_at) "
+                        "SELECT m.id, cm.user_id, 'sent', CURRENT_TIMESTAMP "
+                        "FROM messages AS m JOIN conversation_members AS cm "
+                        "ON cm.conversation_id = m.conversation_id "
+                        "WHERE cm.user_id != m.sender_id AND cm.left_at IS NULL"
+                    )
                 message_columns = {
                     column["name"]
                     for column in inspect(connection).get_columns("messages")

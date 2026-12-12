@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { CURRENT_USER_ID } from "@/components/chat/mock-messages";
 import { MessageBubble } from "@/components/chat/message-bubble";
@@ -134,6 +134,9 @@ type ChatPanelProps = {
   onBack: () => void;
   currentUserId: string | null;
   connectionStatus: ChatConnectionStatus;
+  typing: boolean;
+  onTyping: (active: boolean) => void;
+  onReadMessage: (messageId: string) => void;
 };
 
 export function ChatPanel({
@@ -145,6 +148,9 @@ export function ChatPanel({
   onBack,
   currentUserId,
   connectionStatus,
+  typing,
+  onTyping,
+  onReadMessage,
 }: ChatPanelProps) {
   const isHydrated = useSyncExternalStore(
     subscribe,
@@ -156,10 +162,26 @@ export function ChatPanel({
   const previousMessageCountRef = useRef(0);
   const isNearBottomRef = useRef(true);
   const conversationId = conversation?.id ?? null;
-  const conversationMessages = conversationId
-    ? messages.filter((message) => message.conversationId === conversationId)
-    : [];
+  const conversationMessages = useMemo(
+    () => conversationId ? messages.filter((message) => message.conversationId === conversationId) : [],
+    [conversationId, messages],
+  );
   const conversationMessageCount = conversationMessages.length;
+
+  useEffect(() => {
+    const root = messageListRef.current;
+    if (!root || !conversationId) return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+          const messageId = (entry.target as HTMLElement).dataset.incomingMessageId;
+          if (messageId) onReadMessage(messageId);
+        }
+      }
+    }, { root, threshold: [0.6] });
+    root.querySelectorAll<HTMLElement>("[data-incoming-message-id]").forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [conversationId, conversationMessages, onReadMessage]);
 
   useLayoutEffect(() => {
     if (isConversationLoading || conversationError) return;
@@ -272,7 +294,7 @@ export function ChatPanel({
               {conversation.name}
             </h1>
             <p className="truncate text-xs text-[#91a0ab]">
-              {isGroupConversation
+              {typing ? <span aria-live="polite">{conversation.name} is typing<span className="animate-pulse">…</span></span> : isGroupConversation
                 ? `${conversation.memberCount} members${
                     conversation.memberNames.length > 0
                       ? ` · ${conversation.memberNames.join(", ")}`
@@ -322,6 +344,7 @@ export function ChatPanel({
         <MessageComposer
           conversationName={conversation.name}
           onSendMessage={onSendMessage}
+          onTyping={onTyping}
         />
       </section>
     );
