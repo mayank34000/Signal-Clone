@@ -3,4 +3,91 @@
 body {
   margin: 0;
   font-family: Arial, Helvetica, sans-serif;
+  background: var(--app-canvas);
+  color: var(--app-text);
+}
+
+:root {
+  color-scheme: dark;
+  --app-canvas: #10171d;
+  --app-surface: #151d24;
+  --app-raised: #1c262e;
+  --app-raised-alt: #18222a;
+  --app-border: #34424c;
+  --app-text: #e7edf2;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --app-canvas: #f3f6f8;
+  --app-surface: #ffffff;
+  --app-raised: #f7f9fa;
+  --app-raised-alt: #edf2f5;
+  --app-border: #d4dde3;
+  --app-text: #1d2b34;
+}
+
+/* Keep legacy utility colors readable while shared components move through
+   their appearance refresh. The saved preference still drives the whole UI. */
+html[data-theme="light"] [class*="bg-[#10171d]"] { background-color: #f3f6f8 !important; }
+html[data-theme="light"] [class*="bg-[#151d24]"] { background-color: #ffffff !important; }
+html[data-theme="light"] [class*="bg-[#121a20]"] { background-color: #f7f9fa !important; }
+html[data-theme="light"] [class*="bg-[#1c262e]"],
+html[data-theme="light"] [class*="bg-[#1b252d]"],
+html[data-theme="light"] [class*="bg-[#111920]"] { background-color: #ffffff !important; }
+html[data-theme="light"] [class*="bg-[#18222a]"] { background-color: #edf2f5 !important; }
+html[data-theme="light"] [class*="bg-[#202b34]"],
+html[data-theme="light"] [class*="bg-[#263543]"],
+html[data-theme="light"] [class*="bg-[#2a3741]"],
+html[data-theme="light"] [class*="bg-[#2b3944]"] { background-color: #e8eef2 !important; }
+html[data-theme="light"] [class*="bg-[#26323b]"],
+html[data-theme="light"] [class*="bg-[#28343d]"],
+html[data-theme="light"] [class*="bg-[#29353e]"],
+html[data-theme="light"] [class*="bg-[#2c3943]"],
+html[data-theme="light"] [class*="bg-[#34424c]"],
+html[data-theme="light"] [class*="bg-[#34424d]"] { background-color: #dfe7ec !important; }
+html[data-theme="light"] [class*="text-[#e7edf2]"],
+html[data-theme="light"] [class*="text-[#e5ebef]"],
+html[data-theme="light"] [class*="text-[#dce4e9]"],
+html[data-theme="light"] [class*="text-[#d6e0e7]"],
+html[data-theme="light"] [class*="text-[#d8e3eb]"],
+html[data-theme="light"] [class*="text-[#d0dae1]"] { color: #1d2b34 !important; }
+html[data-theme="light"] [class*="text-[#c3d4e2]"],
+html[data-theme="light"] [class*="text-[#c1d2df]"],
+html[data-theme="light"] [class*="text-[#b9cde0]"],
+html[data-theme="light"] [class*="text-[#aebbc4]"],
+html[data-theme="light"] [class*="text-[#bdc8d0]"],
+html[data-theme="light"] [class*="text-[#aeb9c2]"] { color: #344652 !important; }
+html[data-theme="light"] [class*="text-[#9caab4]"],
+html[data-theme="light"] [class*="text-[#98a6b0]"],
+html[data-theme="light"] [class*="text-[#97a6b2]"],
+html[data-theme="light"] [class*="text-[#9aa9b4]"],
+html[data-theme="light"] [class*="text-[#91a0ab]"],
+html[data-theme="light"] [class*="text-[#8e9da8]"],
+html[data-theme="light"] [class*="text-[#84939e]"],
+html[data-theme="light"] [class*="text-[#8fa4b4]"],
+html[data-theme="light"] [class*="text-[#81909b]"],
+html[data-theme="light"] [class*="text-[#8695a1]"],
+html[data-theme="light"] [class*="text-[#82909a]"],
+html[data-theme="light"] [class*="text-[#8998a3]"],
+html[data-theme="light"] [class*="text-[#758590]"],
+html[data-theme="light"] [class*="text-[#71808b]"],
+html[data-theme="light"] [class*="text-[#70808c]"],
+html[data-theme="light"] [class*="text-[#7f9bb2]"],
+html[data-theme="light"] [class*="text-[#9eabb5]"] { color: #5c6d77 !important; }
+html[data-theme="light"] [class*="border-[#26323b]"],
+html[data-theme="light"] [class*="border-[#27333c]"],
+html[data-theme="light"] [class*="border-[#29353e]"],
+html[data-theme="light"] [class*="border-[#2c3943]"],
+html[data-theme="light"] [class*="border-[#34424c]"],
+html[data-theme="light"] [class*="border-[#34424d]"],
+html[data-theme="light"] [class*="border-[#34434d]"],
+html[data-theme="light"] [class*="border-[#394a56]"],
+html[data-theme="light"] [class*="border-[#475b6c]"] { border-color: #d4dde3 !important; }
+html[data-theme="light"] article[class*="bg-[#26323b]"] { color: #1d2b34 !important; }
+html[data-theme="light"] input.text-white,
+html[data-theme="light"] textarea.text-white { color: #1d2b34 !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
 }

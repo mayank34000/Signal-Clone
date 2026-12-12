@@ -35,6 +35,15 @@ export type Conversation = {
   updated_at: string;
   member_count: number;
   other_participant: ConversationParticipant | null;
+  last_message?: {
+    id: string;
+    sender_id: string;
+    sender_name: string;
+    content: string | null;
+    message_type: "text" | "attachment";
+    created_at: string;
+    deleted_at: string | null;
+  } | null;
 };
 
 export type ConversationMember = ConversationParticipant & {
@@ -69,19 +78,56 @@ export type MessageReceiptSummary = {
   read_count: number;
 };
 
+export type MessageReactionSummary = {
+  emoji: string;
+  count: number;
+  reacted_by_me: boolean;
+};
+
+export type MessageLinkPreview = {
+  url: string;
+  domain: string;
+  title: string;
+  description: string | null;
+};
+
+export type MessageReplyPreview = {
+  message_id: string;
+  sender_id: string;
+  sender_name: string;
+  content: string | null;
+  deleted: boolean;
+};
+
+export type MessageEditSnapshot = {
+  content: string;
+  edited_at: string;
+};
+
 export type MessageResponse = {
   id: string;
   conversation_id: string;
   sender_id: string;
-  content: string;
+  content: string | null;
   created_at: string;
+  message_type?: "text" | "attachment";
+  reply_to_message_id?: string | null;
+  reply_preview?: MessageReplyPreview | null;
+  link_preview?: MessageLinkPreview | null;
+  edit_count?: number;
+  reaction_version?: number;
+  edit_history?: MessageEditSnapshot[];
+  edited_at?: string | null;
+  deleted_at?: string | null;
+  is_deleted?: boolean;
   client_message_id: string | null;
   receipt_status?: "sent" | "delivered" | "read" | null;
   receipt_summary?: MessageReceiptSummary | null;
+  reactions?: MessageReactionSummary[];
 };
 
 export type RealtimeEvent = {
-  type: "message:new" | "message:delivered" | "message:read" | "typing:start" | "typing:stop" | "conversation:unread_updated" | "conversation:group_updated" | "conversation:members_updated" | "conversation:added" | "conversation:removed";
+  type: "message:new" | "message:updated" | "message:deleted" | "message:preview_updated" | "message:delivered" | "message:read" | "message:reaction_added" | "message:reaction_removed" | "typing:start" | "typing:stop" | "conversation:unread_updated" | "conversation:preview_updated" | "conversation:group_updated" | "conversation:members_updated" | "conversation:added" | "conversation:removed";
   data: Record<string, unknown>;
 };
 
@@ -150,10 +196,44 @@ export function getConversationMessages(
   );
 }
 
-export function sendConversationMessage(conversationId: number, content: string, clientMessageId: string) {
+export function sendConversationMessage(conversationId: number, content: string, clientMessageId: string, replyToMessageId?: string | null) {
   return apiRequest<MessageResponse>(`/api/conversations/${conversationId}/messages`, {
     method: "POST",
-    body: JSON.stringify({ content, client_message_id: clientMessageId }),
+    body: JSON.stringify({ content, client_message_id: clientMessageId,
+      reply_to_message_id: replyToMessageId ? Number(replyToMessageId) : null }),
+  });
+}
+
+export function editConversationMessage(conversationId: number, messageId: string, content: string) {
+  return apiRequest<MessageResponse>(`/api/conversations/${conversationId}/messages/${messageId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ content }),
+  });
+}
+
+export function deleteConversationMessage(conversationId: number, messageId: string) {
+  return apiRequest<MessageResponse>(`/api/conversations/${conversationId}/messages/${messageId}`, {
+    method: "DELETE",
+  });
+}
+
+export type ReactionMutationResponse = {
+  message_id: string;
+  reactions: MessageReactionSummary[];
+  my_reaction: string | null;
+  reaction_version: number;
+};
+
+export function setMessageReaction(conversationId: number, messageId: string, emoji: string) {
+  return apiRequest<ReactionMutationResponse>(`/api/conversations/${conversationId}/messages/${messageId}/reactions`, {
+    method: "POST",
+    body: JSON.stringify({ emoji }),
+  });
+}
+
+export function removeMessageReaction(conversationId: number, messageId: string) {
+  return apiRequest<ReactionMutationResponse>(`/api/conversations/${conversationId}/messages/${messageId}/reactions`, {
+    method: "DELETE",
   });
 }
 

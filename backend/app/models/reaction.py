@@ -19,8 +19,7 @@ class Reaction(Base):
         UniqueConstraint(
             "message_id",
             "user_id",
-            "emoji",
-            name="uq_reactions_message_user_emoji",
+            name="uq_reactions_message_user",
         ),
         CheckConstraint("length(emoji) > 0", name="ck_reactions_emoji_not_empty"),
         Index("ix_reactions_user_id", "user_id"),

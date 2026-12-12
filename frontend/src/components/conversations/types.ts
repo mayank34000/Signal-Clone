@@ -15,4 +15,5 @@ export type MessengerConversation = {
   avatarUrl?: string | null;
   createdBy?: number | null;
   unreadCount: number;
+  lastMessageId?: string | null;
 };

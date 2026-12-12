@@ -18,6 +18,7 @@ type ConversationListProps = {
   onRemoveContact: (contactId: number) => Promise<void>;
   onStartConversation: (contact: Contact) => Promise<void>;
   onLogout: () => void;
+  onOpenSettings: () => void;
   onCreateGroup: (payload: GroupCreatePayload) => Promise<GroupResponse>;
   onGroupCreated: (group: GroupResponse) => void;
 };
@@ -36,6 +37,7 @@ export function ConversationList({
   onRemoveContact,
   onStartConversation,
   onLogout,
+  onOpenSettings,
   onCreateGroup,
   onGroupCreated,
 }: ConversationListProps) {
@@ -58,6 +60,13 @@ export function ConversationList({
           <span className="rounded-full border border-[#34424c] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#9aa9b4]">
             Inbox
           </span>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="rounded-lg px-2 py-1.5 text-xs font-medium text-[#9caab4] outline-none hover:bg-[#202b34] hover:text-white focus-visible:ring-2 focus-visible:ring-[#6b95ed]"
+          >
+            Settings
+          </button>
           <button
             type="button"
             onClick={onLogout}

@@ -1,28 +1,19 @@
 import importlib
-import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
 
+from sqlalchemy import create_engine, event
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
 
 
 class UserAndContactModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temporary_directory = tempfile.TemporaryDirectory()
-        database_path = Path(cls.temporary_directory.name) / "test.db"
-        database_url = f"sqlite:///{database_path.as_posix()}"
-        cls.database_environment = patch.dict(
-            os.environ,
-            {"DATABASE_URL": database_url},
-        )
-        cls.database_environment.start()
-
         cls.database = importlib.import_module("app.core.database")
-        cls.database = importlib.reload(cls.database)
         from app.models import (
             Contact,
             Conversation,
@@ -40,23 +31,35 @@ class UserAndContactModelTests(unittest.TestCase):
         cls.MessageReceipt = MessageReceipt
         cls.Reaction = Reaction
         cls.User = User
-        cls.database.Base.metadata.create_all(bind=cls.database.engine)
+        database_path = Path(cls.temporary_directory.name) / "test.db"
+        cls.engine = create_engine(
+            f"sqlite:///{database_path.as_posix()}",
+            connect_args={"check_same_thread": False},
+        )
+
+        @event.listens_for(cls.engine, "connect")
+        def enable_foreign_keys(connection, _):
+            cursor = connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+        cls.SessionLocal = sessionmaker(autoflush=False, autocommit=False, bind=cls.engine)
+        cls.database.Base.metadata.create_all(bind=cls.engine)
 
     @classmethod
     def tearDownClass(cls):
-        cls.database.Base.metadata.drop_all(bind=cls.database.engine)
-        cls.database.engine.dispose()
-        cls.database_environment.stop()
+        cls.database.Base.metadata.drop_all(bind=cls.engine)
+        cls.engine.dispose()
         cls.temporary_directory.cleanup()
 
     def setUp(self):
-        self.session = self.database.SessionLocal()
+        self.session = self.SessionLocal()
 
     def tearDown(self):
         self.session.rollback()
         self.session.close()
-        self.database.Base.metadata.drop_all(bind=self.database.engine)
-        self.database.Base.metadata.create_all(bind=self.database.engine)
+        self.database.Base.metadata.drop_all(bind=self.engine)
+        self.database.Base.metadata.create_all(bind=self.engine)
 
     def create_user(self, username, phone_number=None):
         user = self.User(
@@ -402,7 +405,7 @@ class UserAndContactModelTests(unittest.TestCase):
         with self.assertRaises(IntegrityError):
             self.session.commit()
 
-    def test_reactions_allow_distinct_values_and_prevent_duplicates(self):
+    def test_reactions_allow_one_value_per_user_and_prevent_duplicates(self):
         sender = self.create_user("alice")
         another_user = self.create_user("bob")
         conversation = self.create_conversation(sender)
@@ -417,12 +420,15 @@ class UserAndContactModelTests(unittest.TestCase):
             [
                 self.Reaction(message=message, user=sender, emoji="🔥"),
                 self.Reaction(message=message, user=another_user, emoji="🔥"),
-                self.Reaction(message=message, user=sender, emoji="💙"),
             ]
         )
         self.session.commit()
 
-        self.assertEqual(len(message.reactions), 3)
+        self.assertEqual(len(message.reactions), 2)
+        own_reaction = next(reaction for reaction in message.reactions if reaction.user_id == sender.id)
+        own_reaction.emoji = "💙"
+        self.session.commit()
+
         self.session.add(
             self.Reaction(message=message, user=sender, emoji="🔥")
         )

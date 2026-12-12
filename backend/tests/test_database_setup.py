@@ -96,6 +96,150 @@ class DatabaseSetupTests(unittest.TestCase):
         finally:
             target_engine.dispose()
 
+    def test_upgrade_adds_pair_reaction_index_preserves_rows_and_is_idempotent(self):
+        target_engine = self.make_engine("legacy-reactions.db")
+        try:
+            self.database_setup.initialize_fresh_database(target_engine)
+            with target_engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO users (username, display_name, password_hash, created_at) "
+                    "VALUES ('alice', 'Alice', 'hash', CURRENT_TIMESTAMP), ('bob', 'Bob', 'hash', CURRENT_TIMESTAMP)"
+                ))
+                connection.execute(text(
+                    "INSERT INTO conversations (conversation_type, creator_id, created_at, updated_at) "
+                    "VALUES ('direct', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ))
+                connection.execute(text(
+                    "INSERT INTO conversation_members (conversation_id, user_id, role, joined_at) "
+                    "VALUES (1, 1, 'owner', CURRENT_TIMESTAMP), (1, 2, 'member', CURRENT_TIMESTAMP)"
+                ))
+                connection.execute(text(
+                    "INSERT INTO messages (conversation_id, sender_id, content, message_type, created_at, edit_count) "
+                    "VALUES (1, 1, 'hello', 'text', CURRENT_TIMESTAMP, 0)"
+                ))
+                connection.exec_driver_sql("DROP TABLE reactions")
+                connection.exec_driver_sql(
+                    "CREATE TABLE reactions (id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, "
+                    "user_id INTEGER NOT NULL, emoji VARCHAR(32) NOT NULL, created_at DATETIME NOT NULL, "
+                    "CONSTRAINT uq_reactions_message_user_emoji UNIQUE(message_id, user_id, emoji), "
+                    "FOREIGN KEY(message_id) REFERENCES messages(id), FOREIGN KEY(user_id) REFERENCES users(id))"
+                )
+                connection.execute(text(
+                    "INSERT INTO reactions (message_id, user_id, emoji, created_at) "
+                    "VALUES (1, 2, '👍', CURRENT_TIMESTAMP)"
+                ))
+
+            first = self.database_setup.upgrade_database(target_engine)
+            second = self.database_setup.upgrade_database(target_engine)
+            indexes = inspect(target_engine).get_indexes("reactions")
+            self.assertFalse(first.created_reaction_table)
+            self.assertTrue(first.created_reaction_unique_index)
+            self.assertFalse(second.created_reaction_table)
+            self.assertFalse(second.created_reaction_unique_index)
+            self.assertTrue(any(index["name"] == "uq_reactions_message_user" and index["unique"] for index in indexes))
+            with target_engine.connect() as connection:
+                self.assertEqual(connection.scalar(text("SELECT COUNT(*) FROM reactions")), 1)
+        finally:
+            target_engine.dispose()
+
+    def test_upgrade_creates_missing_reactions_table(self):
+        target_engine = self.make_engine("missing-reactions.db")
+        try:
+            self.database_setup.initialize_fresh_database(target_engine)
+            with target_engine.begin() as connection:
+                connection.exec_driver_sql("DROP TABLE reactions")
+            report = self.database_setup.upgrade_database(target_engine)
+            self.assertTrue(report.created_reaction_table)
+            self.assertTrue(report.created_reaction_unique_index is False)
+            self.assertIn("reactions", inspect(target_engine).get_table_names())
+            self.assertTrue(any(
+                set(item.get("column_names") or []) == {"message_id", "user_id"}
+                for item in inspect(target_engine).get_unique_constraints("reactions")
+            ))
+        finally:
+            target_engine.dispose()
+
+    def test_upgrade_adds_reply_preview_and_edit_history_schema_idempotently(self):
+        target_engine = self.make_engine("legacy-message-features.db")
+        try:
+            with target_engine.begin() as connection:
+                connection.exec_driver_sql("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+                connection.exec_driver_sql(
+                    "CREATE TABLE conversations (id INTEGER PRIMARY KEY, conversation_type TEXT NOT NULL, "
+                    "group_name TEXT, creator_id INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+                )
+                connection.exec_driver_sql(
+                    "CREATE TABLE conversation_members (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, "
+                    "user_id INTEGER NOT NULL, joined_at TEXT NOT NULL, left_at TEXT)"
+                )
+                connection.exec_driver_sql(
+                    "CREATE TABLE messages (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, "
+                    "sender_id INTEGER NOT NULL, content TEXT NOT NULL, message_type TEXT NOT NULL, "
+                    "created_at TEXT NOT NULL, edited_at TEXT, deleted_at TEXT, link_preview TEXT)"
+                )
+                connection.exec_driver_sql(
+                    "INSERT INTO messages (id, conversation_id, sender_id, content, message_type, created_at, link_preview) "
+                    "VALUES (1, 1, 1, 'hello', 'text', '2026-01-01T00:00:00+00:00', "
+                    "'{\"url\":\"https://example.com\",\"title\":\"Keep title\",\"image_url\":\"https://example.com/image.png\"}')"
+                )
+            first = self.database_setup.upgrade_database(target_engine)
+            second = self.database_setup.upgrade_database(target_engine)
+            self.assertEqual(set(first.added_message_columns), {
+                "reply_to_message_id", "edit_count", "reaction_version",
+            })
+            self.assertTrue(first.created_message_edit_table)
+            self.assertEqual(second.added_message_columns, ())
+            self.assertFalse(second.created_message_edit_table)
+            self.assertIn("message_edits", inspect(target_engine).get_table_names())
+            with target_engine.connect() as connection:
+                self.assertEqual(connection.exec_driver_sql(
+                    "SELECT json_extract(link_preview, '$.image_url') FROM messages WHERE id = 1"
+                ).scalar_one(), None)
+                self.assertEqual(connection.exec_driver_sql(
+                    "SELECT json_extract(link_preview, '$.title') FROM messages WHERE id = 1"
+                ).scalar_one(), "Keep title")
+        finally:
+            target_engine.dispose()
+
+    def test_upgrade_refuses_ambiguous_legacy_reactions_without_deleting_them(self):
+        target_engine = self.make_engine("duplicate-legacy-reactions.db")
+        try:
+            self.database_setup.initialize_fresh_database(target_engine)
+            with target_engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO users (username, display_name, password_hash, created_at) "
+                    "VALUES ('alice', 'Alice', 'hash', CURRENT_TIMESTAMP), ('bob', 'Bob', 'hash', CURRENT_TIMESTAMP)"
+                ))
+                connection.execute(text(
+                    "INSERT INTO conversations (conversation_type, creator_id, created_at, updated_at) "
+                    "VALUES ('direct', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ))
+                connection.execute(text(
+                    "INSERT INTO conversation_members (conversation_id, user_id, role, joined_at) "
+                    "VALUES (1, 1, 'owner', CURRENT_TIMESTAMP), (1, 2, 'member', CURRENT_TIMESTAMP)"
+                ))
+                connection.execute(text(
+                    "INSERT INTO messages (conversation_id, sender_id, content, message_type, created_at, edit_count) "
+                    "VALUES (1, 1, 'hello', 'text', CURRENT_TIMESTAMP, 0)"
+                ))
+                connection.exec_driver_sql("DROP TABLE reactions")
+                connection.exec_driver_sql(
+                    "CREATE TABLE reactions (id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, "
+                    "user_id INTEGER NOT NULL, emoji VARCHAR(32) NOT NULL, created_at DATETIME NOT NULL, "
+                    "CONSTRAINT uq_reactions_message_user_emoji UNIQUE(message_id, user_id, emoji))"
+                )
+                connection.execute(text(
+                    "INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES "
+                    "(1, 2, '👍', CURRENT_TIMESTAMP), (1, 2, '❤️', CURRENT_TIMESTAMP)"
+                ))
+
+            with self.assertRaisesRegex(RuntimeError, "existing duplicate rows"):
+                self.database_setup.upgrade_database(target_engine)
+            with target_engine.connect() as connection:
+                self.assertEqual(connection.scalar(text("SELECT COUNT(*) FROM reactions")), 2)
+        finally:
+            target_engine.dispose()
+
     def test_fresh_initialization_refuses_to_modify_nonempty_database(self):
         target_engine = self.create_legacy_database("not-fresh.db")
         try:

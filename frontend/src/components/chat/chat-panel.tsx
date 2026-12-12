@@ -1,10 +1,10 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { CURRENT_USER_ID } from "@/components/chat/mock-messages";
 import { MessageBubble } from "@/components/chat/message-bubble";
-import { MessageComposer } from "@/components/chat/message-composer";
+import { MessageComposer, type EditTarget, type ReplyTarget } from "@/components/chat/message-composer";
 import type { MockMessage } from "@/components/chat/types";
 import type { MessengerConversation } from "@/components/conversations/types";
 import type { ChatConnectionStatus } from "@/hooks/useChatSocket";
@@ -134,7 +134,9 @@ type ChatPanelProps = {
   messages: MockMessage[];
   isConversationLoading: boolean;
   conversationError: string | null;
-  onSendMessage: (content: string) => void;
+  onSendMessage: (content: string, replyToMessageId?: string | null) => void;
+  onSaveEdit: (messageId: string, content: string) => Promise<void>;
+  onDeleteMessage: (messageId: string) => Promise<void>;
   onBack: () => void;
   currentUserId: string | null;
   connectionStatus: ChatConnectionStatus;
@@ -142,7 +144,11 @@ type ChatPanelProps = {
   typingNames: string[];
   onTyping: (active: boolean) => void;
   onReadMessage: (messageId: string) => void;
+  onReact: (messageId: string, emoji: string) => Promise<void>;
+  onRemoveReaction: (messageId: string) => Promise<void>;
   onOpenGroupDetails: () => void;
+  wallpaper: string | null;
+  onWallpaperChange: (wallpaper: string | null) => void;
 };
 
 export function ChatPanel({
@@ -151,6 +157,8 @@ export function ChatPanel({
   isConversationLoading,
   conversationError,
   onSendMessage,
+  onSaveEdit,
+  onDeleteMessage,
   onBack,
   currentUserId,
   connectionStatus,
@@ -158,7 +166,11 @@ export function ChatPanel({
   typingNames,
   onTyping,
   onReadMessage,
+  onReact,
+  onRemoveReaction,
   onOpenGroupDetails,
+  wallpaper,
+  onWallpaperChange,
 }: ChatPanelProps) {
   const isHydrated = useSyncExternalStore(
     subscribe,
@@ -169,6 +181,8 @@ export function ChatPanel({
   const previousConversationIdRef = useRef<string | null>(null);
   const previousMessageCountRef = useRef(0);
   const isNearBottomRef = useRef(true);
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const conversationId = conversation?.id ?? null;
   const conversationMessages = useMemo(
     () => conversationId ? messages.filter((message) => message.conversationId === conversationId) : [],
@@ -310,7 +324,22 @@ export function ChatPanel({
                 : "Direct conversation"} · {connectionStatus[0].toUpperCase() + connectionStatus.slice(1)}
             </p>
           </div>
-          {isGroupConversation ? <button type="button" onClick={onOpenGroupDetails} className="ml-auto shrink-0 rounded-lg border border-[#34424c] px-3 py-2 text-xs text-[#c1d2df] hover:bg-[#263543]">Group details</button> : null}
+          <div className="ml-auto flex items-center gap-2">
+            <details className="relative">
+              <summary className="cursor-pointer list-none rounded-lg border border-[#34424c] px-3 py-2 text-xs text-[#c1d2df] hover:bg-[#263543]">Chat appearance</summary>
+              <div className="absolute right-0 top-11 z-20 w-56 rounded-xl border border-[#34424c] bg-[#151d24] p-3 shadow-xl">
+                <p className="mb-2 text-xs font-semibold">Chat wallpaper</p>
+                <div className="grid grid-cols-4 gap-2">
+                  {["#10171d", "#1b2b34", "#25263a", "#35292e", "#edf2f5", "#e4edf4", "#eee8df", "#e9e4f1"].map((color) => (
+                    <button key={color} type="button" aria-label={`Set wallpaper ${color}`} aria-pressed={wallpaper === color} onClick={() => onWallpaperChange(color)} className={`size-9 rounded-full border-2 ${wallpaper === color ? "border-[#3a76f0]" : "border-[#34424c]"}`} style={{ backgroundColor: color }} />
+                  ))}
+                </div>
+                <button type="button" onClick={() => onWallpaperChange(null)} className="mt-3 w-full rounded-lg border border-[#34424c] px-3 py-2 text-xs hover:bg-[#202b34]">Use default</button>
+                <p className="mt-2 text-[10px] leading-4 text-[#84939e]">Only you see this wallpaper. It is saved in this browser.</p>
+              </div>
+            </details>
+            {isGroupConversation ? <button type="button" onClick={onOpenGroupDetails} className="shrink-0 rounded-lg border border-[#34424c] px-3 py-2 text-xs text-[#c1d2df] hover:bg-[#263543]">Group details</button> : null}
+          </div>
         </header>
 
         <ol
@@ -318,6 +347,7 @@ export function ChatPanel({
           onScroll={handleMessageListScroll}
           aria-label={`${conversation.name} messages`}
           className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6"
+          style={wallpaper ? { backgroundColor: wallpaper } : undefined}
         >
           {messageGroups.map((group) => (
             <Fragment key={group.key}>
@@ -344,6 +374,25 @@ export function ChatPanel({
                         ? "Time unavailable"
                         : formatMessageTime(timestamp, isHydrated)
                     }
+                    onReact={onReact}
+                    onRemoveReaction={onRemoveReaction}
+                    onReply={() => {
+                      setEditTarget(null);
+                      setReplyTarget({
+                        message_id: message.id,
+                        sender_id: message.senderId,
+                        sender_name: isSent ? "You" : senderName ?? conversation.name,
+                        content: message.content,
+                        deleted: Boolean(message.isDeleted),
+                      });
+                    }}
+                    canEdit={isSent && !message.isDeleted && Boolean(message.content)}
+                    onEdit={() => {
+                      if (!message.content) return;
+                      setReplyTarget(null);
+                      setEditTarget({ id: message.id, content: message.content });
+                    }}
+                    onDelete={() => onDeleteMessage(message.id)}
                   />
                 );
               })}
@@ -351,9 +400,15 @@ export function ChatPanel({
           ))}
         </ol>
         <MessageComposer
+          key={editTarget?.id ?? "message-composer"}
           conversationName={conversation.name}
           onSendMessage={onSendMessage}
           onTyping={onTyping}
+          replyTarget={replyTarget}
+          editTarget={editTarget}
+          onCancelReply={() => setReplyTarget(null)}
+          onCancelEdit={() => setEditTarget(null)}
+          onSaveEdit={onSaveEdit}
         />
       </section>
     );

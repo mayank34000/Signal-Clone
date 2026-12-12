@@ -86,9 +86,6 @@ class MessageApiTests(unittest.TestCase):
         cls.temp.cleanup()
         for module_name in ("app.api.messages", "app.core.dependencies"):
             sys.modules.pop(module_name, None)
-        for module_name in tuple(sys.modules):
-            if module_name == "app.models" or module_name.startswith("app.models."):
-                sys.modules.pop(module_name, None)
 
     def setUp(self):
         self.message_api.manager.active.clear()

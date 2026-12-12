@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm import Session
@@ -9,8 +9,10 @@ from app.core.dependencies import get_current_user
 from app.models.contact import Contact
 from app.models.conversation import Conversation
 from app.models.conversation_member import ConversationMember
+from app.models.message import Message
 from app.models.user import User
 from app.schemas.conversations import (
+    ConversationLastMessageResponse,
     ConversationMemberResponse,
     ConversationParticipantResponse,
     ConversationResponse,
@@ -41,6 +43,36 @@ def get_active_member_rows(
             User.id,
         )
     ).all()
+
+
+def get_latest_message_rows(db: Session, conversation_ids: list[int]) -> dict[int, dict]:
+    if not conversation_ids:
+        return {}
+    ranked = select(
+        Message.id.label("message_id"),
+        func.row_number().over(
+            partition_by=Message.conversation_id,
+            order_by=(Message.created_at.desc(), Message.id.desc()),
+        ).label("message_rank"),
+    ).where(Message.conversation_id.in_(conversation_ids)).subquery()
+    rows = db.execute(
+        select(Message, User.display_name)
+        .join(ranked, ranked.c.message_id == Message.id)
+        .join(User, User.id == Message.sender_id)
+        .where(ranked.c.message_rank == 1)
+    ).all()
+    return {
+        message.conversation_id: {
+            "id": str(message.id),
+            "sender_id": str(message.sender_id),
+            "sender_name": sender_name,
+            "content": message.content,
+            "message_type": message.message_type,
+            "created_at": message.created_at,
+            "deleted_at": message.deleted_at,
+        }
+        for message, sender_name in rows
+    }
 
 
 def make_member_response(
@@ -341,12 +373,18 @@ def list_conversations(
             (membership, user)
         )
 
+    latest_by_conversation = get_latest_message_rows(db, list(conversations_by_id))
     return [
         make_conversation_response(
             conversation,
             members_by_conversation.get(conversation.id, []),
             current_user.id,
-        )
+        ).model_copy(update={
+            "last_message": (
+                ConversationLastMessageResponse(**latest_by_conversation[conversation.id])
+                if conversation.id in latest_by_conversation else None
+            ),
+        })
         for conversation in conversations_by_id.values()
     ]
 

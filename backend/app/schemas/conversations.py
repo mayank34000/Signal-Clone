@@ -24,6 +24,16 @@ class ConversationMemberResponse(ConversationParticipantResponse):
     active: bool = True
 
 
+class ConversationLastMessageResponse(BaseModel):
+    id: str
+    sender_id: str
+    sender_name: str
+    content: str | None
+    message_type: str
+    created_at: datetime
+    deleted_at: datetime | None = None
+
+
 class ConversationResponse(BaseModel):
     id: int
     conversation_type: Literal["direct", "group"]
@@ -35,3 +45,4 @@ class ConversationResponse(BaseModel):
     updated_at: datetime
     member_count: int
     other_participant: ConversationParticipantResponse | None = None
+    last_message: ConversationLastMessageResponse | None = None

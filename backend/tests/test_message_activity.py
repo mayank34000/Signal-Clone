@@ -241,16 +241,20 @@ class MessageActivityTests(unittest.TestCase):
         self.run_async(self.api.manager.connect_inbox(self.alice_id, alice_socket))
         self.run_async(self.api.manager.connect_inbox(self.bob_id, bob_socket))
         message_id = self.make_message(sender_id=self.alice_id, client_id="targeted-local-inbox")
-        self.assertEqual(alice_socket.events[0]["data"]["unread_count"], 0)
-        self.assertEqual(bob_socket.events[0]["data"], {
+        alice_unread = next(event for event in alice_socket.events if event["type"] == "conversation:unread_updated")
+        bob_unread = next(event for event in bob_socket.events if event["type"] == "conversation:unread_updated")
+        self.assertEqual(alice_unread["data"]["unread_count"], 0)
+        self.assertEqual(bob_unread["data"], {
             "conversation_id": str(self.conversation_id), "unread_count": 1,
         })
-        self.assertTrue(all(event["type"] == "conversation:unread_updated" for event in bob_socket.events))
+        bob_preview = next(event for event in bob_socket.events if event["type"] == "conversation:preview_updated")
+        self.assertEqual(bob_preview["data"]["id"], str(message_id))
         with self.Session() as db:
             bob = db.get(self.models.User, self.bob_id)
             self.run_async(self.api.acknowledge_read(self.conversation_id,
                 self.api.ReadRequest(message_id=message_id), bob, db))
-        self.assertEqual(bob_socket.events[-1]["data"]["unread_count"], 0)
+        bob_unread_events = [event for event in bob_socket.events if event["type"] == "conversation:unread_updated"]
+        self.assertEqual(bob_unread_events[-1]["data"]["unread_count"], 0)
 
     def test_refetch_returns_authoritative_unread_counts_after_read(self):
         message_id = self.make_message(sender_id=self.alice_id, client_id="refresh-unread")

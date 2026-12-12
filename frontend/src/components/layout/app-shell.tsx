@@ -8,6 +8,7 @@ import type { MockMessage } from "@/components/chat/types";
 import { ConversationList } from "@/components/conversations/conversation-list";
 import type { MessengerConversation } from "@/components/conversations/types";
 import { GroupDetailsPanel } from "@/components/groups/group-details-panel";
+import { AppearanceSettingsDialog } from "@/components/settings/appearance-settings-dialog";
 import {
   acknowledgeDelivered,
   acknowledgeRead,
@@ -15,6 +16,8 @@ import {
   addGroupMember,
   createGroup,
   createDirectConversation,
+  deleteConversationMessage,
+  editConversationMessage,
   getContacts,
   getConversation,
   getConversationMembers,
@@ -23,7 +26,9 @@ import {
   getGroup,
   getUnreadCounts,
   removeGroupMember,
+  removeMessageReaction,
   sendConversationMessage,
+  setMessageReaction,
   sendTypingActivity,
   updateGroup,
   updateGroupMemberRole,
@@ -33,6 +38,7 @@ import {
   type ConversationMember,
   type GroupCreatePayload,
   type GroupResponse,
+  type MessageReactionSummary,
   type RealtimeEvent,
 } from "@/lib/messenger-api";
 import type { MessageResponse } from "@/lib/messenger-api";
@@ -99,6 +105,18 @@ function toMessengerConversation(
   members: ConversationMember[] = [],
 ): MessengerConversation {
   const name = getConversationName(conversation);
+  const lastMessage = conversation.last_message;
+  const lastContent = lastMessage?.deleted_at
+    ? "Message deleted"
+    : lastMessage?.message_type === "attachment"
+      ? "📎 Attachment"
+      : lastMessage?.content ?? "";
+  const lastPreview = lastMessage
+    ? conversation.conversation_type === "group"
+      ? `${lastMessage.sender_name}: ${lastContent}`
+      : lastContent
+    : preview;
+  const activityAt = lastMessage?.created_at ?? conversation.updated_at;
 
   return {
     id: String(conversation.id),
@@ -107,9 +125,9 @@ function toMessengerConversation(
     name,
     initials: getInitials(name),
     avatarColor: avatarColors[conversation.id % avatarColors.length],
-    preview,
-    timestamp: formatActivityTimestamp(conversation.updated_at),
-    dateTime: conversation.updated_at,
+    preview: lastPreview,
+    timestamp: formatActivityTimestamp(activityAt),
+    dateTime: activityAt,
     memberCount: conversation.member_count,
     memberNames: members.map((member) => member.display_name),
     memberProfiles: members.map((member) => ({ userId: String(member.user_id), displayName: member.display_name, role: member.role })),
@@ -117,6 +135,7 @@ function toMessengerConversation(
     avatarUrl: conversation.avatar_url ?? null,
     createdBy: conversation.created_by ?? null,
     unreadCount: 0,
+    lastMessageId: lastMessage?.id ?? null,
   };
 }
 
@@ -150,9 +169,20 @@ function toChatMessage(message: MessageResponse): MockMessage {
     senderId: message.sender_id,
     content: message.content,
     createdAt: message.created_at,
+    messageType: message.message_type,
+    replyToMessageId: message.reply_to_message_id,
+    replyPreview: message.reply_preview,
+    linkPreview: message.link_preview,
+    editCount: message.edit_count,
+    reactionVersion: message.reaction_version,
+    editHistory: message.edit_history,
+    editedAt: message.edited_at,
+    deletedAt: message.deleted_at,
+    isDeleted: message.is_deleted,
     clientMessageId: message.client_message_id ?? undefined,
     deliveryState: message.receipt_status ?? undefined,
     receiptSummary: message.receipt_summary ?? undefined,
+    reactions: message.reactions,
   };
 }
 
@@ -170,6 +200,9 @@ export function AppShell() {
   const typingTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [groupDetails, setGroupDetails] = useState<GroupResponse | null>(null);
   const [groupDetailsOpen, setGroupDetailsOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [wallpaperByConversation, setWallpaperByConversation] = useState<Record<string, string>>({});
+  const [wallpapersLoaded, setWallpapersLoaded] = useState(false);
   const unreadFetchSequenceRef = useRef(0);
   const unreadEventRevisionRef = useRef(0);
   const readAckRef = useRef(new Set<string>());
@@ -190,6 +223,24 @@ export function AppShell() {
   const selectedConversationBackendId = selectedConversation?.backendId ?? null;
   const currentUserId = readCurrentUserId();
 
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("signal-clone-chat-wallpapers");
+      if (stored) {
+        const parsed = JSON.parse(stored) as Record<string, unknown>;
+        const validEntries = Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+        queueMicrotask(() => setWallpaperByConversation(Object.fromEntries(validEntries)));
+      }
+    } catch { /* An invalid local preference falls back to the default wallpaper. */ }
+    queueMicrotask(() => setWallpapersLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    if (!wallpapersLoaded) return;
+    try { localStorage.setItem("signal-clone-chat-wallpapers", JSON.stringify(wallpaperByConversation)); }
+    catch { /* Appearance still works for the current session if storage is unavailable. */ }
+  }, [wallpaperByConversation, wallpapersLoaded]);
+
   const applyServerMessage = useCallback((message: MessageResponse) => {
     const incoming = toChatMessage(message);
     setMessages((current) => {
@@ -198,9 +249,44 @@ export function AppShell() {
           (incoming.clientMessageId && item.clientMessageId === incoming.clientMessageId),
       );
       if (existing < 0) return [...current, incoming];
-      return current.map((item, index) => index === existing ? incoming : item);
+      return current.map((item, index) => {
+        if (index !== existing) return item;
+        const existingVersion = Date.parse(item.editedAt ?? item.createdAt);
+        const incomingVersion = Date.parse(incoming.editedAt ?? incoming.createdAt);
+        if (item.isDeleted && !incoming.isDeleted) return item;
+        if (!incoming.isDeleted && incomingVersion < existingVersion) return item;
+        return { ...incoming, reactions: incoming.reactions ?? item.reactions };
+      });
     });
   }, []);
+
+  const updateConversationPreview = useCallback((message: MessageResponse) => {
+    const conversationId = Number(message.conversation_id);
+    if (!Number.isSafeInteger(conversationId)) return;
+    setConversations((current) => sortConversations(current.map((conversation) => {
+      if (conversation.backendId !== conversationId) return conversation;
+      const isCurrentLatest = conversation.lastMessageId === message.id;
+      const isNewer = Date.parse(message.created_at) >= Date.parse(conversation.dateTime);
+      if (!isCurrentLatest && !isNewer) return conversation;
+      const senderName = message.sender_id === currentUserId
+        ? "You"
+        : conversation.memberProfiles.find((member) => member.userId === message.sender_id)?.displayName ?? "A member";
+      const text = message.is_deleted || message.deleted_at
+        ? "Message deleted"
+        : message.message_type === "attachment"
+          ? "📎 Attachment"
+          : message.content ?? "";
+      const preview = conversation.conversationType === "group" ? `${senderName}: ${text}` : text;
+      const activityAt = isCurrentLatest ? conversation.dateTime : message.created_at;
+      return {
+        ...conversation,
+        preview,
+        timestamp: formatActivityTimestamp(activityAt),
+        dateTime: activityAt,
+        lastMessageId: message.id,
+      };
+    })));
+  }, [currentUserId]);
 
   const refreshUnreadCounts = useCallback(() => {
     const sequence = ++unreadFetchSequenceRef.current;
@@ -221,16 +307,25 @@ export function AppShell() {
     ]);
     setGroupDetails((current) => current?.id === groupId ? group : current);
     setConversations((current) => current.map((item) => item.backendId === groupId
-      ? { ...toMessengerConversation(conversation, item.preview, members), unreadCount: item.unreadCount }
+      ? { ...toMessengerConversation(conversation, item.preview, members), unreadCount: item.unreadCount, lastMessageId: item.lastMessageId }
       : item));
   }, []);
 
   const handleRealtimeEvent = useCallback((event: RealtimeEvent | { type: "message"; data: MessageResponse }) => {
     if (event.type === "message:new" || event.type === "message") {
       const message = event.data as unknown as MessageResponse;
+      updateConversationPreview(message);
       if (message.sender_id !== currentUserId) {
         acknowledgeDelivered(Number(message.conversation_id), message.id).catch(() => undefined);
       }
+    } else if (event.type === "message:updated" || event.type === "message:deleted" || event.type === "message:preview_updated") {
+      const message = event.data as unknown as MessageResponse;
+      applyServerMessage(message);
+      updateConversationPreview(message);
+    } else if (event.type === "conversation:preview_updated") {
+      const message = event.data as unknown as MessageResponse;
+      applyServerMessage(message);
+      updateConversationPreview(message);
     } else if (event.type === "message:delivered") {
       const data = event.data as { message_id?: string; status?: string };
       if (data.message_id) setMessages((current) => current.map((message) => message.id === data.message_id
@@ -242,6 +337,28 @@ export function AppShell() {
       const ids = new Set(data.message_ids ?? []);
       const summaries = new Map(((event.data as { receipts?: { message_id: string; receipt_summary: NonNullable<MockMessage["receiptSummary"]> }[] }).receipts ?? []).map((item) => [item.message_id, item.receipt_summary]));
       setMessages((current) => current.map((message) => ids.has(message.id) ? { ...message, deliveryState: "read", receiptSummary: summaries.get(message.id) ?? message.receiptSummary } : message));
+    } else if (event.type === "message:reaction_added" || event.type === "message:reaction_removed") {
+      const data = event.data as {
+        message_id?: string;
+        user_id?: string;
+        actor_reaction?: string | null;
+        reaction_version?: number;
+        reactions?: { emoji: string; count: number }[];
+      };
+      if (data.message_id && data.reactions) {
+        setMessages((current) => current.map((message) => {
+          if (message.id !== data.message_id) return message;
+          if (data.reaction_version !== undefined && (message.reactionVersion ?? -1) >= data.reaction_version) return message;
+          const existing = new Map((message.reactions ?? []).map((reaction) => [reaction.emoji, reaction]));
+          const reactions: MessageReactionSummary[] = data.reactions!.map((reaction) => ({
+            ...reaction,
+            reacted_by_me: data.user_id === currentUserId
+              ? reaction.emoji === data.actor_reaction
+              : existing.get(reaction.emoji)?.reacted_by_me ?? false,
+          }));
+          return { ...message, reactions, reactionVersion: data.reaction_version };
+        }));
+      }
     } else if (event.type === "typing:start" || event.type === "typing:stop") {
       const data = event.data as { user_id?: string };
       if (data.user_id && data.user_id !== currentUserId) {
@@ -281,7 +398,7 @@ export function AppShell() {
       if (Number.isSafeInteger(conversationId)) void refreshGroupState(conversationId).catch(() => undefined);
     }
     if (event.type === "message:new" || event.type === "message" || event.type === "message:read") refreshUnreadCounts();
-  }, [currentUserId, refreshGroupState, refreshUnreadCounts, selectedConversationId]);
+  }, [applyServerMessage, currentUserId, refreshGroupState, refreshUnreadCounts, selectedConversationId, updateConversationPreview]);
 
   const syncSelectedConversation = useCallback(() => {
     if (!selectedConversation) return;
@@ -455,7 +572,9 @@ export function AppShell() {
       setConversations((current) =>
         sortConversations(
           current.map((item) =>
-            item.id === updatedConversation.id ? updatedConversation : item,
+            item.id === updatedConversation.id
+              ? { ...updatedConversation, lastMessageId: item.lastMessageId }
+              : item,
           ),
         ),
       );
@@ -486,7 +605,7 @@ export function AppShell() {
     setReloadKey((current) => current + 1);
   }
 
-  function handleSendMessage(content: string) {
+  function handleSendMessage(content: string, replyToMessageId?: string | null) {
     if (!selectedConversation || !currentUserId) return;
     const clientMessageId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
@@ -497,24 +616,34 @@ export function AppShell() {
       content,
       createdAt,
       clientMessageId,
+      replyToMessageId,
       deliveryState: "pending",
     };
 
     setMessages((currentMessages) => [...currentMessages, newMessage]);
-    sendConversationMessage(selectedConversation.backendId, content, clientMessageId)
+    sendConversationMessage(selectedConversation.backendId, content, clientMessageId, replyToMessageId)
       .then((message) => {
         applyServerMessage(message);
-        setConversations((currentConversations) => sortConversations(currentConversations.map((conversation) =>
-          conversation.id === selectedConversation.id
-            ? { ...conversation, preview: conversation.conversationType === "group" ? `You: ${content}` : content,
-                timestamp: formatActivityTimestamp(message.created_at), dateTime: message.created_at }
-            : conversation,
-        )));
+        updateConversationPreview(message);
       })
       .catch(() => setMessages((current) => current.map((message) =>
         message.clientMessageId === clientMessageId ? { ...message, deliveryState: "failed" } : message,
       )));
   }
+
+  const handleSaveEdit = useCallback(async (messageId: string, content: string) => {
+    if (!selectedConversationBackendId) return;
+    const message = await editConversationMessage(selectedConversationBackendId, messageId, content);
+    applyServerMessage(message);
+    updateConversationPreview(message);
+  }, [applyServerMessage, selectedConversationBackendId, updateConversationPreview]);
+
+  const handleDeleteMessage = useCallback(async (messageId: string) => {
+    if (!selectedConversationBackendId) return;
+    const message = await deleteConversationMessage(selectedConversationBackendId, messageId);
+    applyServerMessage(message);
+    updateConversationPreview(message);
+  }, [applyServerMessage, selectedConversationBackendId, updateConversationPreview]);
 
   const handleTyping = useCallback((active: boolean) => {
     if (selectedConversationBackendId) sendTypingActivity(selectedConversationBackendId, active).catch(() => undefined);
@@ -525,6 +654,26 @@ export function AppShell() {
     readAckRef.current.add(messageId);
     acknowledgeRead(selectedConversationBackendId, messageId).then(() => refreshUnreadCounts()).catch(() => readAckRef.current.delete(messageId));
   }, [currentUserId, refreshUnreadCounts, selectedConversationBackendId]);
+
+  const handleReact = useCallback(async (messageId: string, emoji: string) => {
+    if (!selectedConversationBackendId) return;
+    const response = await setMessageReaction(selectedConversationBackendId, messageId, emoji);
+    setMessages((current) => current.map((message) => message.id === response.message_id
+      ? response.reaction_version >= (message.reactionVersion ?? 0)
+        ? { ...message, reactions: response.reactions, reactionVersion: response.reaction_version }
+        : message
+      : message));
+  }, [selectedConversationBackendId]);
+
+  const handleRemoveReaction = useCallback(async (messageId: string) => {
+    if (!selectedConversationBackendId) return;
+    const response = await removeMessageReaction(selectedConversationBackendId, messageId);
+    setMessages((current) => current.map((message) => message.id === response.message_id
+      ? response.reaction_version >= (message.reactionVersion ?? 0)
+        ? { ...message, reactions: response.reactions, reactionVersion: response.reaction_version }
+        : message
+      : message));
+  }, [selectedConversationBackendId]);
 
   const handleUpdateGroup = async (values: { name: string; description: string; avatar_url: string }) => {
     if (!selectedConversationBackendId) return;
@@ -587,6 +736,7 @@ export function AppShell() {
           onCreateGroup={handleCreateGroup}
           onGroupCreated={handleGroupCreated}
           onLogout={logout}
+          onOpenSettings={() => setAppearanceOpen(true)}
         />
       </aside>
       <main
@@ -594,18 +744,33 @@ export function AppShell() {
         className={`${mobileView === "chat" ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 md:flex`}
       >
         <ChatPanel
+          key={selectedConversationId ?? "no-conversation"}
           conversation={selectedConversation}
           messages={messages}
           isConversationLoading={selectedConversationLoading}
           conversationError={selectedConversationError}
           onSendMessage={handleSendMessage}
+          onSaveEdit={handleSaveEdit}
+          onDeleteMessage={handleDeleteMessage}
           currentUserId={currentUserId}
           connectionStatus={connectionStatus}
           typing={typingUserIds.length > 0}
           typingNames={typingUserIds.map((userId) => selectedConversation?.memberProfiles.find((member) => member.userId === userId)?.displayName ?? "A member")}
           onTyping={handleTyping}
           onReadMessage={handleReadMessage}
+          onReact={handleReact}
+          onRemoveReaction={handleRemoveReaction}
           onOpenGroupDetails={() => setGroupDetailsOpen(true)}
+          wallpaper={selectedConversationBackendId ? wallpaperByConversation[String(selectedConversationBackendId)] ?? null : null}
+          onWallpaperChange={(wallpaper) => {
+            if (!selectedConversationBackendId) return;
+            setWallpaperByConversation((current) => {
+              const next = { ...current };
+              if (wallpaper) next[String(selectedConversationBackendId)] = wallpaper;
+              else delete next[String(selectedConversationBackendId)];
+              return next;
+            });
+          }}
           onBack={() => setMobileView("conversations")}
         />
       </main>
@@ -622,6 +787,7 @@ export function AppShell() {
           onClose={() => setGroupDetailsOpen(false)}
         />
       ) : null}
+      <AppearanceSettingsDialog open={appearanceOpen} onClose={() => setAppearanceOpen(false)} />
     </div>
   );
 }

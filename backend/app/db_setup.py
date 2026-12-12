@@ -27,11 +27,95 @@ class UpgradeReport:
     backfilled_conversation_ids: tuple[int, ...]
     duplicate_legacy_pairs: tuple[tuple[int, int, tuple[int, ...]], ...]
     created_unique_index: bool
+    created_reaction_table: bool = False
+    created_reaction_unique_index: bool = False
+    added_message_columns: tuple[str, ...] = ()
+    created_message_edit_table: bool = False
 
 
 def _require_sqlite(target_engine: Engine) -> None:
     if target_engine.dialect.name != "sqlite":
         raise RuntimeError("This database setup utility currently supports SQLite only")
+
+
+def _ensure_reactions_table(connection) -> tuple[bool, bool]:
+    """Create the reaction table and enforce one row per message/user safely."""
+    from app.models.reaction import Reaction
+
+    if "messages" not in inspect(connection).get_table_names():
+        return False, False
+
+    created_table = "reactions" not in inspect(connection).get_table_names()
+    Reaction.__table__.create(connection, checkfirst=True)
+    constraints = inspect(connection).get_unique_constraints("reactions")
+    indexes = inspect(connection).get_indexes("reactions")
+    has_pair_unique = any(
+        set(item.get("column_names") or []) == {"message_id", "user_id"}
+        for item in [*constraints, *indexes]
+        if item.get("unique", True)
+    )
+    if has_pair_unique:
+        return created_table, False
+
+    named_indexes = {item["name"]: item for item in indexes}
+    index_name = "uq_reactions_message_user"
+    if index_name in named_indexes:
+        raise RuntimeError(f"Index {index_name} exists with an unexpected definition")
+
+    duplicate = connection.execute(text(
+        "SELECT message_id, user_id, COUNT(*) AS row_count FROM reactions "
+        "GROUP BY message_id, user_id HAVING COUNT(*) > 1 LIMIT 1"
+    )).first()
+    if duplicate is not None:
+        raise RuntimeError(
+            "Cannot enforce one reaction per user/message: existing duplicate "
+            f"rows for message {duplicate[0]}, user {duplicate[1]}. "
+            "Resolve these reactions manually without deleting user data, then rerun upgrade."
+        )
+
+    connection.exec_driver_sql(
+        f"CREATE UNIQUE INDEX {index_name} ON reactions (message_id, user_id)"
+    )
+    return created_table, True
+
+
+def _ensure_message_features(connection) -> tuple[tuple[str, ...], bool]:
+    """Add reply/preview/edit-history schema without rebuilding messages."""
+    from app.models.message_edit import MessageEdit
+
+    if "messages" not in inspect(connection).get_table_names():
+        return (), False
+
+    columns = {item["name"] for item in inspect(connection).get_columns("messages")}
+    added: list[str] = []
+    new_columns = {
+        "reply_to_message_id": "INTEGER REFERENCES messages(id) ON DELETE SET NULL",
+        "link_preview": "JSON",
+        "edit_count": "INTEGER NOT NULL DEFAULT 0",
+        "reaction_version": "INTEGER NOT NULL DEFAULT 0",
+    }
+    for name, definition in new_columns.items():
+        if name not in columns:
+            connection.exec_driver_sql(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
+            added.append(name)
+
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql(
+            "UPDATE messages SET link_preview = json_remove(link_preview, '$.image_url') "
+            "WHERE link_preview IS NOT NULL "
+            "AND CASE WHEN json_valid(link_preview) "
+            "THEN json_type(link_preview, '$.image_url') IS NOT NULL ELSE 0 END"
+        )
+    elif connection.dialect.name == "postgresql":
+        connection.exec_driver_sql(
+            "UPDATE messages SET link_preview = ((link_preview::jsonb) - 'image_url')::json "
+            "WHERE link_preview IS NOT NULL AND jsonb_typeof(link_preview::jsonb) = 'object' "
+            "AND (link_preview::jsonb) ? 'image_url'"
+        )
+
+    created_table = "message_edits" not in inspect(connection).get_table_names()
+    MessageEdit.__table__.create(connection, checkfirst=True)
+    return tuple(added), created_table
 
 
 def initialize_fresh_database(target_engine: Engine = engine) -> None:
@@ -156,6 +240,8 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
                 "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(2048)"
             )
             MessageReceipt.__table__.create(connection, checkfirst=True)
+            created_reaction_table, created_reaction_unique_index = _ensure_reactions_table(connection)
+            added_message_columns, created_message_edit_table = _ensure_message_features(connection)
             connection.exec_driver_sql(
                 "CREATE INDEX IF NOT EXISTS ix_conversation_members_conversation_left_at "
                 "ON conversation_members (conversation_id, left_at)"
@@ -168,12 +254,19 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
                 "WHERE cm.user_id != m.sender_id AND cm.left_at IS NULL "
                 "ON CONFLICT (message_id, recipient_id) DO NOTHING"
             )
-        return UpgradeReport((), (), (), False)
+        return UpgradeReport(
+            (), (), (), False, created_reaction_table, created_reaction_unique_index,
+            added_message_columns, created_message_edit_table,
+        )
     _require_sqlite(target_engine)
     added_columns: list[str] = []
     backfilled_ids: list[int] = []
     duplicate_legacy_pairs: list[tuple[int, int, tuple[int, ...]]] = []
     created_unique_index = False
+    created_reaction_table = False
+    created_reaction_unique_index = False
+    added_message_columns: tuple[str, ...] = ()
+    created_message_edit_table = False
 
     with target_engine.connect() as connection:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -206,6 +299,8 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
                         "ON cm.conversation_id = m.conversation_id "
                         "WHERE cm.user_id != m.sender_id AND cm.left_at IS NULL"
                     )
+                created_reaction_table, created_reaction_unique_index = _ensure_reactions_table(connection)
+                added_message_columns, created_message_edit_table = _ensure_message_features(connection)
                 message_columns = {
                     column["name"]
                     for column in inspect(connection).get_columns("messages")
@@ -315,6 +410,10 @@ def upgrade_database(target_engine: Engine = engine) -> UpgradeReport:
         backfilled_conversation_ids=tuple(backfilled_ids),
         duplicate_legacy_pairs=tuple(duplicate_legacy_pairs),
         created_unique_index=created_unique_index,
+        created_reaction_table=created_reaction_table,
+        created_reaction_unique_index=created_reaction_unique_index,
+        added_message_columns=added_message_columns,
+        created_message_edit_table=created_message_edit_table,
     )
 
 
@@ -332,6 +431,10 @@ def main() -> None:
     print(f"Added columns: {', '.join(report.added_columns) or 'none'}")
     print(f"Backfilled conversations: {len(report.backfilled_conversation_ids)}")
     print(f"Created unique pair index: {report.created_unique_index}")
+    print(f"Created reactions table: {report.created_reaction_table}")
+    print(f"Created reaction unique index: {report.created_reaction_unique_index}")
+    print(f"Added message columns: {', '.join(report.added_message_columns) or 'none'}")
+    print(f"Created message edit history table: {report.created_message_edit_table}")
     if report.duplicate_legacy_pairs:
         print("Unchanged duplicate legacy pairs (review manually):")
         for low_id, high_id, conversation_ids in report.duplicate_legacy_pairs:
